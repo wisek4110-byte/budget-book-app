@@ -1,0 +1,239 @@
+// 노션 API 데이터 계층 (서버 전용)
+import { ACC, CAT, DEFAULT_METHODS, SAV, TX, TYPE, env, isDemo } from "./config";
+import * as mock from "./mock";
+import type { Account, Category, Meta, Ref, Settings, Tx, TxInput } from "./types";
+
+const API = "https://api.notion.com/v1";
+const VERSION = "2022-06-28";
+
+export const normId = (id: string) => id.replace(/-/g, "").toLowerCase();
+
+async function notion<T = any>(path: string, method = "GET", body?: unknown, attempt = 0): Promise<T> {
+  const res = await fetch(API + path, {
+    method,
+    headers: {
+      Authorization: `Bearer ${env.token}`,
+      "Notion-Version": VERSION,
+      "Content-Type": "application/json",
+    },
+    body: body ? JSON.stringify(body) : undefined,
+    cache: "no-store",
+  });
+  if ((res.status === 429 || res.status >= 500) && attempt < 3) {
+    const wait = Number(res.headers.get("retry-after") || 1) * 1000;
+    await new Promise((r) => setTimeout(r, wait * (attempt + 1)));
+    return notion(path, method, body, attempt + 1);
+  }
+  if (!res.ok) {
+    const text = await res.text();
+    let msg = text;
+    try {
+      msg = JSON.parse(text).message || text;
+    } catch {}
+    throw new Error(`Notion ${res.status}: ${msg}`);
+  }
+  return res.json();
+}
+
+async function queryAll(dbId: string, body: Record<string, unknown> = {}): Promise<any[]> {
+  const out: any[] = [];
+  let cursor: string | undefined;
+  do {
+    const r = await notion(`/databases/${dbId}/query`, "POST", {
+      ...body,
+      page_size: 100,
+      ...(cursor ? { start_cursor: cursor } : {}),
+    });
+    out.push(...r.results);
+    cursor = r.has_more ? r.next_cursor : undefined;
+  } while (cursor);
+  return out;
+}
+
+// ───────── 속성 읽기 헬퍼 ─────────
+const plain = (arr: any[] | undefined) => (arr || []).map((t) => t.plain_text).join("");
+const title = (p: any) => plain(p?.title);
+const text = (p: any) => plain(p?.rich_text);
+const rel = (p: any): string[] => (p?.relation || []).map((r: any) => normId(r.id));
+const num = (p: any): number | null => (typeof p?.number === "number" ? p.number : null);
+const formula = (p: any): any => {
+  const f = p?.formula;
+  if (!f) return null;
+  return f[f.type] ?? null;
+};
+const multi = (p: any): string[] => (p?.multi_select || []).map((o: any) => o.name);
+
+function toTx(page: any): Tx {
+  const p = page.properties;
+  const signed = formula(p[TX.signed]);
+  return {
+    id: normId(page.id),
+    title: title(p[TX.title]),
+    date: (p[TX.date]?.date?.start || "").slice(0, 10),
+    amount: num(p[TX.amount]) ?? 0,
+    signed: typeof signed === "number" ? signed : null,
+    typeIds: rel(p[TX.type]),
+    categoryIds: rel(p[TX.category]),
+    accountIds: rel(p[TX.account]),
+    savingsIds: rel(p[TX.savings]),
+    method: p[TX.method]?.select?.name ?? null,
+    fixed: !!p[TX.fixed]?.checkbox,
+    excluded: !!p[TX.excluded]?.checkbox,
+    memo: text(p[TX.memo]),
+    createdTime: page.created_time,
+    url: page.url,
+  };
+}
+
+function txProps(i: Partial<TxInput>) {
+  const props: Record<string, unknown> = {};
+  const relation = (ids: string[]) => ({ relation: ids.map((id) => ({ id })) });
+  if (i.title !== undefined) props[TX.title] = { title: [{ text: { content: i.title } }] };
+  if (i.date !== undefined) props[TX.date] = { date: { start: i.date } };
+  if (i.amount !== undefined) props[TX.amount] = { number: i.amount };
+  if (i.typeIds) props[TX.type] = relation(i.typeIds);
+  if (i.categoryIds) props[TX.category] = relation(i.categoryIds);
+  if (i.accountIds) props[TX.account] = relation(i.accountIds);
+  if (i.savingsIds && env.savingsDb) props[TX.savings] = relation(i.savingsIds);
+  if (i.method !== undefined) props[TX.method] = { select: i.method ? { name: i.method } : null };
+  if (i.fixed !== undefined) props[TX.fixed] = { checkbox: i.fixed };
+  if (i.excluded !== undefined) props[TX.excluded] = { checkbox: i.excluded };
+  if (i.memo !== undefined) props[TX.memo] = { rich_text: i.memo ? [{ text: { content: i.memo } }] : [] };
+  return props;
+}
+
+// ───────── 캐시 ─────────
+let metaCache: { at: number; data: Meta } | null = null;
+let txCache: { at: number; data: Tx[] } | null = null;
+const META_TTL = 5 * 60_000;
+const TX_TTL = 60_000;
+
+export function invalidate() {
+  txCache = null;
+}
+
+export async function getMeta(force = false): Promise<Meta> {
+  if (isDemo()) return mock.getMeta();
+  if (!force && metaCache && Date.now() - metaCache.at < META_TTL) return metaCache.data;
+
+  const [accPages, catPages, typePages, savPages, txDb] = await Promise.all([
+    queryAll(env.accountDb),
+    queryAll(env.categoryDb),
+    queryAll(env.typeDb),
+    env.savingsDb ? queryAll(env.savingsDb) : Promise.resolve([]),
+    notion(`/databases/${env.txDb}`),
+  ]);
+
+  const accounts: Account[] = accPages.map((pg) => {
+    const p = pg.properties;
+    const briefing = formula(p[ACC.briefing]);
+    return {
+      id: normId(pg.id),
+      name: title(p[ACC.title]),
+      kinds: multi(p[ACC.kinds]),
+      description: text(p[ACC.description]),
+      budget: num(p[ACC.budget]),
+      baseDay: num(p[ACC.baseDay]),
+      briefing: typeof briefing === "string" ? briefing : "",
+    };
+  });
+  const categories: Category[] = catPages
+    .map((pg) => ({ id: normId(pg.id), name: title(pg.properties[CAT.title]), typeIds: rel(pg.properties[CAT.type]) }))
+    .sort((a, b) => a.name.localeCompare(b.name, "ko"));
+  const types: Ref[] = typePages.map((pg) => ({ id: normId(pg.id), name: title(pg.properties[TYPE.title]) }));
+  const savings: Ref[] = savPages
+    .filter((pg) => !pg.properties[SAV.matured]?.checkbox)
+    .map((pg) => ({ id: normId(pg.id), name: title(pg.properties[SAV.title]) }));
+  const methodOpts = txDb?.properties?.[TX.method]?.select?.options?.map((o: any) => o.name);
+
+  const data: Meta = {
+    accounts,
+    categories,
+    types,
+    savings,
+    methods: methodOpts?.length ? methodOpts : DEFAULT_METHODS,
+    demo: false,
+    settingsInNotion: !!env.settingsPage,
+  };
+  metaCache = { at: Date.now(), data };
+  return data;
+}
+
+export async function listTx(from?: string, to?: string): Promise<Tx[]> {
+  if (isDemo()) return mock.listTx(from, to);
+  const and: any[] = [];
+  if (from) and.push({ property: TX.date, date: { on_or_after: from } });
+  if (to) and.push({ property: TX.date, date: { on_or_before: to } });
+  const pages = await queryAll(env.txDb, {
+    ...(and.length ? { filter: { and } } : {}),
+    sorts: [
+      { property: TX.date, direction: "descending" },
+      { timestamp: "created_time", direction: "descending" },
+    ],
+  });
+  return pages.map(toTx);
+}
+
+export async function allTx(): Promise<Tx[]> {
+  if (isDemo()) return mock.listTx();
+  if (txCache && Date.now() - txCache.at < TX_TTL) return txCache.data;
+  const data = await listTx();
+  txCache = { at: Date.now(), data };
+  return data;
+}
+
+export async function createTx(inputs: TxInput[]): Promise<Tx[]> {
+  if (isDemo()) return mock.createTx(inputs);
+  const out: Tx[] = [];
+  for (const i of inputs) {
+    const page = await notion("/pages", "POST", { parent: { database_id: env.txDb }, properties: txProps(i) });
+    out.push(toTx(page));
+  }
+  invalidate();
+  return out;
+}
+
+export async function updateTx(id: string, input: Partial<TxInput>): Promise<Tx> {
+  if (isDemo()) return mock.updateTx(id, input);
+  const page = await notion(`/pages/${id}`, "PATCH", { properties: txProps(input) });
+  invalidate();
+  return toTx(page);
+}
+
+export async function deleteTx(id: string): Promise<void> {
+  if (isDemo()) return mock.deleteTx(id);
+  await notion(`/pages/${id}`, "PATCH", { archived: true });
+  invalidate();
+}
+
+// ───────── 퀵버튼 설정: 노션 페이지의 코드 블록(JSON)에 저장 ─────────
+async function findSettingsBlock(): Promise<{ id: string; json: string } | null> {
+  let cursor: string | undefined;
+  do {
+    const r = await notion(`/blocks/${env.settingsPage}/children?page_size=100${cursor ? `&start_cursor=${cursor}` : ""}`);
+    for (const b of r.results) {
+      if (b.type === "code") return { id: b.id, json: plain(b.code.rich_text) };
+    }
+    cursor = r.has_more ? r.next_cursor : undefined;
+  } while (cursor);
+  return null;
+}
+
+export async function getSettings(): Promise<Settings | null> {
+  if (!env.settingsPage || isDemo()) return null;
+  const block = await findSettingsBlock();
+  if (!block || !block.json.trim()) return null;
+  return JSON.parse(block.json);
+}
+
+export async function saveSettings(s: Settings): Promise<void> {
+  if (!env.settingsPage || isDemo()) throw new Error("NOTION_SETTINGS_PAGE_ID가 설정되지 않았습니다.");
+  const json = JSON.stringify(s, null, 1);
+  const chunks: { type: "text"; text: { content: string } }[] = [];
+  for (let i = 0; i < json.length; i += 1900) chunks.push({ type: "text", text: { content: json.slice(i, i + 1900) } });
+  if (chunks.length > 100) throw new Error("설정이 너무 큽니다.");
+  const code = { rich_text: chunks, language: "json" };
+  const block = await findSettingsBlock();
+  if (block) await notion(`/blocks/${block.id}`, "PATCH", { code });
+  else await notion(`/blocks/${env.settingsPage}/children`, "PATCH", { children: [{ object: "block", type: "code", code }] });
+}

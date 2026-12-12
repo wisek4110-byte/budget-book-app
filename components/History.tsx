@@ -3,6 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import { addMonths, api, dateLabel, isSpend, kindOf, monthRange, num, won } from "@/lib/client";
 import type { Tx } from "@/lib/types";
 import { useApp } from "./AppContext";
+import Icon from "./Icon";
+import { Skeleton } from "./Sheet";
 import TxRow from "./TxRow";
 
 type KindFilter = "all" | "expense" | "income" | "transfer";
@@ -55,23 +57,22 @@ export default function History() {
   }, [filtered, meta]);
 
   const move = (d: number) => setYm(addMonths(ym.year, ym.month0, d));
+  const isNow = ym.year === now.getFullYear() && ym.month0 === now.getMonth();
+  const filtering = kind !== "all" || !!cat || !!acc || !!q.trim();
+  const reset = () => { setKind("all"); setCat(""); setAcc(""); setQ(""); };
 
   return (
     <div className="page">
-      <div className="month-nav">
-        <button onClick={() => move(-1)} aria-label="이전 달">‹</button>
-        <span>{ym.year}년 {ym.month0 + 1}월</span>
-        <button onClick={() => move(1)} aria-label="다음 달">›</button>
-      </div>
+      <MonthNav ym={ym} isNow={isNow} onMove={move} onToday={() => setYm({ year: now.getFullYear(), month0: now.getMonth() })} />
 
       <div className="card">
         <div className="stat-row" style={{ marginTop: 0 }}>
           <div className="stat"><div className="faint">지출</div><div className="v amt expense">{won(totals.expense)}</div></div>
           <div className="stat"><div className="faint">수입</div><div className="v amt income">{won(totals.income)}</div></div>
         </div>
-        <div className="seg" style={{ marginTop: 12, marginBottom: 10 }}>
+        <div className="seg" role="group" aria-label="거래 종류 필터" style={{ marginTop: 12, marginBottom: 10 }}>
           {([["all", "전체"], ["expense", "지출"], ["income", "수입"], ["transfer", "이체"]] as [KindFilter, string][]).map(([k, l]) => (
-            <button key={k} className={kind === k ? "on" : ""} onClick={() => setKind(k)}>{l}</button>
+            <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>{l}</button>
           ))}
         </div>
         <div className="row">
@@ -84,20 +85,42 @@ export default function History() {
             {meta.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
         </div>
-        <input className="input" style={{ marginTop: 8 }} placeholder="🔍 내역·메모 검색" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="input-wrap" style={{ marginTop: 8 }}>
+          <span className="prefix-icon"><Icon name="search" size={18} /></span>
+          <input className="input with-icon" type="search" enterKeyHint="search" aria-label="내역·메모 검색" placeholder="내역·메모 검색" value={q} onChange={(e) => setQ(e.target.value)} />
+        </div>
+        {filtering && txs && (
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginTop: 8 }} aria-live="polite">
+            <span className="faint">{filtered.length}건 / 전체 {txs.length}건</span>
+            <button className="btn small" onClick={reset}>필터 초기화</button>
+          </div>
+        )}
       </div>
 
       <div className="card" style={{ paddingTop: 4 }}>
-        {!txs ? <div className="spinner" /> : byDay.length === 0 ? <div className="empty">기록이 없어요</div> : byDay.map(([day, list]) => {
+        {!txs ? <Skeleton rows={6} /> : byDay.length === 0 ? <div className="empty">{filtering ? "조건에 맞는 기록이 없어요" : "이 달에는 기록이 없어요"}</div> : byDay.map(([day, list]) => {
           const spent = list.filter((t) => isSpend(t, meta) && !t.excluded).reduce((s, t) => s + t.amount, 0);
           return (
             <div key={day}>
-              <div className="day-head"><span>{dateLabel(day)}</span><span>{spent ? `-${num(spent)}` : ""}</span></div>
+              <h3 className="day-head"><span>{dateLabel(day)}</span><span>{spent ? <><span className="sr-only">지출 </span>-{num(spent)}</> : ""}</span></h3>
               <div className="tx-list">{list.map((t) => <TxRow key={t.id} tx={t} />)}</div>
             </div>
           );
         })}
       </div>
+    </div>
+  );
+}
+
+export function MonthNav({ ym, isNow, onMove, onToday }: { ym: { year: number; month0: number }; isNow: boolean; onMove: (d: number) => void; onToday: () => void }) {
+  return (
+    <div className="month-nav">
+      <button onClick={() => onMove(-1)} aria-label="이전 달"><Icon name="left" /></button>
+      <div className="label">
+        <span aria-live="polite">{ym.year}년 {ym.month0 + 1}월</span>
+        {!isNow && <button className="small-link" onClick={onToday}>이번 달로</button>}
+      </div>
+      <button onClick={() => onMove(1)} aria-label="다음 달"><Icon name="right" /></button>
     </div>
   );
 }

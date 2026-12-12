@@ -1,9 +1,10 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { api, idByName, today } from "@/lib/client";
 import type { Meta, Tx, TxInput } from "@/lib/types";
 import { useApp } from "./AppContext";
-import Sheet, { AmountInput } from "./Sheet";
+import Icon from "./Icon";
+import Sheet, { AmountInput, FieldError } from "./Sheet";
 
 type Mode = "지출" | "수입" | "이체";
 const LAST = "bb-last";
@@ -16,16 +17,17 @@ const loadLast = (): Last => {
   }
 };
 
-function Chips({ options, value, onChange, multi }: { options: { id: string; name: string }[]; value: string[]; onChange: (v: string[]) => void; multi?: boolean }) {
+export function Chips({ options, value, onChange, multi, labelledBy }: { options: { id: string; name: string }[]; value: string[]; onChange: (v: string[]) => void; multi?: boolean; labelledBy?: string }) {
   return (
-    <div className="chips">
+    <div className="chips" role="group" aria-labelledby={labelledBy}>
       {options.map((o) => {
         const on = value.includes(o.id);
         return (
           <button
             type="button"
             key={o.id}
-            className={`chip ${on ? "on" : ""}`}
+            className="chip"
+            aria-pressed={on}
             onClick={() => onChange(multi ? (on ? value.filter((x) => x !== o.id) : [...value, o.id]) : on ? [] : [o.id])}
           >
             {o.name}
@@ -44,7 +46,8 @@ function categoriesFor(meta: Meta, typeName: string) {
 
 // ───────────────────────── 새 거래 입력 ─────────────────────────
 export function NewTxSheet({ onClose, initialDate }: { onClose: () => void; initialDate?: string }) {
-  const { meta, settings, toast, bump } = useApp();
+  const { meta, settings, record } = useApp();
+  const uid = useId();
   const last = useMemo(loadLast, []);
   const [mode, setMode] = useState<Mode>("지출");
   const [amount, setAmount] = useState(0);
@@ -60,9 +63,12 @@ export function NewTxSheet({ onClose, initialDate }: { onClose: () => void; init
   const [excluded, setExcluded] = useState(false);
   const [savings, setSavings] = useState("");
   const [busy, setBusy] = useState(false);
+  const [errs, setErrs] = useState<Record<string, string>>({});
+  const clearErr = (k: string) => errs[k] && setErrs((p) => ({ ...p, [k]: "" }));
 
   const switchMode = (m: Mode) => {
     setMode(m);
+    setErrs({});
     const l = last[m] || {};
     if (l.account) setAccount(l.account);
     if (m === "이체") {
@@ -80,12 +86,19 @@ export function NewTxSheet({ onClose, initialDate }: { onClose: () => void; init
   const toIsSavings = !!toAcc && (toAcc.kinds.some((k) => k.includes("적금") || k.includes("예금")) || /적금|예금/.test(toAcc.name));
 
   async function submit() {
-    if (!amount) return toast("금액을 입력하세요", true);
-    if (!account) return toast("계좌를 선택하세요", true);
+    const e: Record<string, string> = {};
+    if (!amount) e.amount = "금액을 입력하세요";
+    if (!account) e.account = "계좌를 선택하세요";
+    if (mode === "이체" && (!toAccount || toAccount === account)) e.to = "받는 계좌를 선택하세요";
+    if (mode !== "이체" && !title.trim()) e.title = "내역을 입력하세요";
+    setErrs(e);
+    if (Object.keys(e).length) {
+      document.getElementById(`${uid}-${Object.keys(e)[0]}`)?.focus();
+      return;
+    }
     const t = (s: string) => idByName(meta.types, s);
     let entries: TxInput[];
     if (mode === "이체") {
-      if (!toAccount || toAccount === account) return toast("받는 계좌를 선택하세요", true);
       const name = title.trim() || "계좌이체";
       const out = t("이체(출금)");
       const inn = t("이체(입금)");
@@ -99,64 +112,72 @@ export function NewTxSheet({ onClose, initialDate }: { onClose: () => void; init
         },
       ];
     } else {
-      if (!title.trim()) return toast("내역을 입력하세요", true);
       const tid = t(mode);
       entries = [{ title: title.trim(), date, amount, typeIds: tid ? [tid] : [], categoryIds: cats, accountIds: [account], method, memo, fixed, excluded }];
     }
     setBusy(true);
-    try {
-      await api("/api/transactions", { method: "POST", body: JSON.stringify({ entries }) });
+    const ok = await record(entries, mode === "이체" ? "이체" : title.trim());
+    setBusy(false);
+    if (ok) {
       localStorage.setItem(LAST, JSON.stringify({ ...loadLast(), [mode]: { account, category: cats[0], method, to: toAccount } }));
-      toast("노션에 기록했어요 ✓");
-      bump();
       onClose();
-    } catch (e: any) {
-      toast(e.message, true);
-    } finally {
-      setBusy(false);
     }
   }
 
   return (
     <Sheet title="가계부 입력하기" onClose={onClose}>
-      <div className="seg">
+      <div className="seg kinds" role="group" aria-label="거래 종류">
         {(["지출", "수입", "이체"] as Mode[]).map((m) => (
-          <button key={m} className={mode === m ? "on" : ""} onClick={() => switchMode(m)}>{m}</button>
+          <button key={m} data-kind={m} aria-pressed={mode === m} onClick={() => switchMode(m)}>{m}</button>
         ))}
       </div>
       <div className="field">
-        <label>금액</label>
-        <AmountInput value={amount} onChange={setAmount} autoFocus />
+        <label htmlFor={`${uid}-amount`}>금액</label>
+        <AmountInput id={`${uid}-amount`} value={amount} onChange={(v) => { setAmount(v); clearErr("amount"); }} autoFocus invalid={!!errs.amount} describedBy={`${uid}-amount-err`} />
+        <FieldError id={`${uid}-amount-err`} msg={errs.amount} />
       </div>
       <div className="field">
-        <label>내역{mode === "이체" && " (선택)"}</label>
-        <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={mode === "이체" ? "계좌이체" : "예: (점심) 김치찌개"} />
+        <label htmlFor={`${uid}-title`}>내역{mode === "이체" && <span className="faint"> (선택)</span>}</label>
+        <input
+          id={`${uid}-title`}
+          className="input"
+          value={title}
+          enterKeyHint="next"
+          autoComplete="off"
+          aria-invalid={!!errs.title || undefined}
+          aria-describedby={`${uid}-title-err`}
+          onChange={(e) => { setTitle(e.target.value); clearErr("title"); }}
+          placeholder={mode === "이체" ? "계좌이체" : "예: (점심) 김치찌개"}
+        />
+        <FieldError id={`${uid}-title-err`} msg={errs.title} />
       </div>
       <div className="row">
         <div className="field">
-          <label>날짜</label>
-          <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          <label htmlFor={`${uid}-date`}>날짜</label>
+          <input id={`${uid}-date`} className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </div>
         <div className="field">
-          <label>{mode === "이체" ? "보내는 계좌" : "거래계좌"}</label>
-          <select className="input" value={account} onChange={(e) => setAccount(e.target.value)}>
+          <label htmlFor={`${uid}-account`}>{mode === "이체" ? "보내는 계좌" : "거래계좌"}</label>
+          <select id={`${uid}-account`} className="input" value={account} onChange={(e) => { setAccount(e.target.value); clearErr("account"); }} aria-invalid={!!errs.account || undefined}>
             {meta.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
+          <FieldError id={`${uid}-account-err`} msg={errs.account} />
         </div>
       </div>
       {mode === "이체" && (
         <div className="row">
           <div className="field">
-            <label>받는 계좌</label>
-            <select className="input" value={toAccount} onChange={(e) => setToAccount(e.target.value)}>
+            <label htmlFor={`${uid}-to`}>받는 계좌</label>
+            <select id={`${uid}-to`} className="input" value={toAccount} onChange={(e) => { setToAccount(e.target.value); clearErr("to"); }} aria-invalid={!!errs.to || undefined} aria-describedby={`${uid}-to-err`}>
               <option value="">선택</option>
               {meta.accounts.filter((a) => a.id !== account).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
+            <FieldError id={`${uid}-to-err`} msg={errs.to} />
           </div>
           {toIsSavings && meta.savings.length > 0 && (
             <div className="field">
-              <label>예적금 상품</label>
-              <select className="input" value={savings} onChange={(e) => setSavings(e.target.value)}>
+              <label htmlFor={`${uid}-sav`}>예적금 상품</label>
+              <select id={`${uid}-sav`} className="input" value={savings} onChange={(e) => setSavings(e.target.value)}>
                 <option value="">선택 안 함</option>
                 {meta.savings.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
@@ -165,30 +186,30 @@ export function NewTxSheet({ onClose, initialDate }: { onClose: () => void; init
         </div>
       )}
       <div className="field">
-        <label>카테고리</label>
-        <Chips options={catOptions} value={cats} onChange={setCats} />
+        <span className="field-label" id={`${uid}-cat-l`}>카테고리</span>
+        <Chips options={catOptions} value={cats} onChange={setCats} labelledBy={`${uid}-cat-l`} />
       </div>
       {mode !== "이체" && (
         <div className="field">
-          <label>결제방법</label>
-          <Chips
-            options={meta.methods.map((m) => ({ id: m, name: m }))}
-            value={method ? [method] : []}
-            onChange={(v) => setMethod(v[0] || null)}
-          />
+          <span className="field-label" id={`${uid}-m-l`}>결제방법</span>
+          <Chips options={meta.methods.map((m) => ({ id: m, name: m }))} value={method ? [method] : []} onChange={(v) => setMethod(v[0] || null)} labelledBy={`${uid}-m-l`} />
         </div>
       )}
       <div className="field">
-        <label>메모</label>
-        <input className="input" value={memo} onChange={(e) => setMemo(e.target.value)} placeholder="선택" />
+        <label htmlFor={`${uid}-memo`}>메모 <span className="faint">(선택)</span></label>
+        <input id={`${uid}-memo`} className="input" value={memo} onChange={(e) => setMemo(e.target.value)} />
       </div>
-      <div className="row" style={{ marginBottom: 14 }}>
+      <div className="row" style={{ flexWrap: "wrap", gap: 16 }}>
         {mode === "지출" && (
           <label className="check"><input type="checkbox" checked={fixed} onChange={(e) => setFixed(e.target.checked)} />고정지출</label>
         )}
         <label className="check"><input type="checkbox" checked={excluded} onChange={(e) => setExcluded(e.target.checked)} />통계 제외</label>
       </div>
-      <button className="btn primary block" disabled={busy} onClick={submit}>{busy ? "기록 중…" : "노션에 기록"}</button>
+      <div className="form-actions">
+        <button className="btn primary block lg" disabled={busy} onClick={submit}>
+          {busy ? <><span className="spinner-sm" />기록 중…</> : "노션에 기록"}
+        </button>
+      </div>
     </Sheet>
   );
 }
@@ -196,31 +217,35 @@ export function NewTxSheet({ onClose, initialDate }: { onClose: () => void; init
 // ───────────────────────── 기존 거래 수정 ─────────────────────────
 export function EditTxSheet({ tx, onClose }: { tx: Tx; onClose: () => void }) {
   const { meta, toast, bump } = useApp();
+  const uid = useId();
   const [f, setF] = useState({ ...tx });
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"" | "save" | "delete">("");
+  const [err, setErr] = useState("");
   const set = <K extends keyof Tx>(k: K, v: Tx[K]) => setF((p) => ({ ...p, [k]: v }));
+  const dirty = JSON.stringify(f) !== JSON.stringify(tx);
 
   async function save() {
-    setBusy(true);
+    if (!f.title.trim()) return setErr("내역을 입력하세요");
+    setBusy("save");
     try {
       const body: Partial<TxInput> = {
-        title: f.title, date: f.date, amount: f.amount, typeIds: f.typeIds, categoryIds: f.categoryIds,
+        title: f.title.trim(), date: f.date, amount: f.amount, typeIds: f.typeIds, categoryIds: f.categoryIds,
         accountIds: f.accountIds, method: f.method, fixed: f.fixed, excluded: f.excluded, memo: f.memo,
         ...(meta.savings.length ? { savingsIds: f.savingsIds } : {}),
       };
       await api(`/api/transactions/${tx.id}`, { method: "PATCH", body: JSON.stringify(body) });
-      toast("수정했어요 ✓");
+      toast("수정했어요");
       bump();
       onClose();
     } catch (e: any) {
       toast(e.message, true);
     } finally {
-      setBusy(false);
+      setBusy("");
     }
   }
   async function remove() {
-    if (!confirm(`'${tx.title}' 거래를 삭제할까요? (노션 휴지통으로 이동)`)) return;
-    setBusy(true);
+    if (!confirm(`'${tx.title}' 거래를 삭제할까요?\n노션 휴지통으로 이동하며, 노션에서 복원할 수 있어요.`)) return;
+    setBusy("delete");
     try {
       await api(`/api/transactions/${tx.id}`, { method: "DELETE" });
       toast("삭제했어요");
@@ -229,68 +254,73 @@ export function EditTxSheet({ tx, onClose }: { tx: Tx; onClose: () => void }) {
     } catch (e: any) {
       toast(e.message, true);
     } finally {
-      setBusy(false);
+      setBusy("");
     }
   }
 
   return (
     <Sheet title="거래 수정" onClose={onClose}>
       <div className="field">
-        <label>금액</label>
-        <AmountInput value={f.amount} onChange={(v) => set("amount", v)} />
+        <label htmlFor={`${uid}-amt`}>금액</label>
+        <AmountInput id={`${uid}-amt`} value={f.amount} onChange={(v) => set("amount", v)} />
       </div>
       <div className="field">
-        <label>내역</label>
-        <input className="input" value={f.title} onChange={(e) => set("title", e.target.value)} />
+        <label htmlFor={`${uid}-title`}>내역</label>
+        <input id={`${uid}-title`} className="input" value={f.title} aria-invalid={!!err || undefined} aria-describedby={`${uid}-title-err`} onChange={(e) => { set("title", e.target.value); setErr(""); }} />
+        <FieldError id={`${uid}-title-err`} msg={err} />
       </div>
       <div className="row">
         <div className="field">
-          <label>날짜</label>
-          <input className="input" type="date" value={f.date} onChange={(e) => set("date", e.target.value)} />
+          <label htmlFor={`${uid}-date`}>날짜</label>
+          <input id={`${uid}-date`} className="input" type="date" value={f.date} onChange={(e) => set("date", e.target.value)} />
         </div>
         <div className="field">
-          <label>거래계좌</label>
-          <select className="input" value={f.accountIds[0] || ""} onChange={(e) => set("accountIds", e.target.value ? [e.target.value] : [])}>
+          <label htmlFor={`${uid}-acc`}>거래계좌</label>
+          <select id={`${uid}-acc`} className="input" value={f.accountIds[0] || ""} onChange={(e) => set("accountIds", e.target.value ? [e.target.value] : [])}>
             <option value="">없음</option>
             {meta.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
         </div>
       </div>
       <div className="field">
-        <label>구분</label>
-        <Chips options={meta.types} value={f.typeIds} onChange={(v) => set("typeIds", v)} multi />
+        <span className="field-label" id={`${uid}-type-l`}>구분</span>
+        <Chips options={meta.types} value={f.typeIds} onChange={(v) => set("typeIds", v)} multi labelledBy={`${uid}-type-l`} />
       </div>
       <div className="field">
-        <label>카테고리</label>
-        <Chips options={meta.categories} value={f.categoryIds} onChange={(v) => set("categoryIds", v)} multi />
+        <span className="field-label" id={`${uid}-cat-l`}>카테고리</span>
+        <Chips options={meta.categories} value={f.categoryIds} onChange={(v) => set("categoryIds", v)} multi labelledBy={`${uid}-cat-l`} />
       </div>
       <div className="field">
-        <label>결제방법</label>
-        <Chips options={meta.methods.map((m) => ({ id: m, name: m }))} value={f.method ? [f.method] : []} onChange={(v) => set("method", v[0] || null)} />
+        <span className="field-label" id={`${uid}-m-l`}>결제방법</span>
+        <Chips options={meta.methods.map((m) => ({ id: m, name: m }))} value={f.method ? [f.method] : []} onChange={(v) => set("method", v[0] || null)} labelledBy={`${uid}-m-l`} />
       </div>
       {meta.savings.length > 0 && (
         <div className="field">
-          <label>예적금관리</label>
-          <Chips options={meta.savings} value={f.savingsIds} onChange={(v) => set("savingsIds", v)} />
+          <span className="field-label" id={`${uid}-s-l`}>예적금관리</span>
+          <Chips options={meta.savings} value={f.savingsIds} onChange={(v) => set("savingsIds", v)} labelledBy={`${uid}-s-l`} />
         </div>
       )}
       <div className="field">
-        <label>메모</label>
-        <input className="input" value={f.memo} onChange={(e) => set("memo", e.target.value)} />
+        <label htmlFor={`${uid}-memo`}>메모</label>
+        <input id={`${uid}-memo`} className="input" value={f.memo} onChange={(e) => set("memo", e.target.value)} />
       </div>
-      <div className="row" style={{ marginBottom: 14 }}>
+      <div className="row" style={{ flexWrap: "wrap", gap: 16 }}>
         <label className="check"><input type="checkbox" checked={f.fixed} onChange={(e) => set("fixed", e.target.checked)} />고정지출</label>
         <label className="check"><input type="checkbox" checked={f.excluded} onChange={(e) => set("excluded", e.target.checked)} />통계 제외</label>
       </div>
-      <div className="row">
-        <button className="btn danger" disabled={busy} onClick={remove}>삭제</button>
-        <button className="btn primary" style={{ flex: 2 }} disabled={busy} onClick={save}>{busy ? "저장 중…" : "저장"}</button>
-      </div>
       {tx.url && (
-        <p className="faint" style={{ textAlign: "center", marginTop: 12 }}>
-          <a href={tx.url} target="_blank" rel="noreferrer" style={{ color: "inherit" }}>노션에서 열기 ↗</a>
-        </p>
+        <a href={tx.url} target="_blank" rel="noreferrer" className="btn small" style={{ textDecoration: "none", color: "var(--text-2)", marginTop: 4 }}>
+          <Icon name="external" size={16} />노션에서 열기
+        </a>
       )}
+      <div className="form-actions">
+        <button className="btn danger icon" disabled={!!busy} onClick={remove} aria-label="이 거래 삭제">
+          {busy === "delete" ? <span className="spinner-sm" /> : <Icon name="trash" size={20} />}
+        </button>
+        <button className="btn primary lg" style={{ flex: 1 }} disabled={!!busy || !dirty} onClick={save}>
+          {busy === "save" ? <><span className="spinner-sm" />저장 중…</> : dirty ? "저장" : "변경 없음"}
+        </button>
+      </div>
     </Sheet>
   );
 }

@@ -4,6 +4,9 @@ import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer,
 import { addMonths, api, isSpend, monthRange, nameOf, num, won } from "@/lib/client";
 import type { Tx } from "@/lib/types";
 import { useApp } from "./AppContext";
+import { MonthNav } from "./History";
+import Icon from "./Icon";
+import { Skeleton } from "./Sheet";
 
 const SLOTS = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)", "var(--s6)", "var(--s7)"];
 const OTHER = "기타";
@@ -76,23 +79,19 @@ export default function Charts() {
 
   return (
     <div className="page">
-      <div className="month-nav">
-        <button onClick={() => move(-1)} aria-label="이전 달">‹</button>
-        <span>{ym.year}년 {ym.month0 + 1}월</span>
-        <button onClick={() => move(1)} aria-label="다음 달">›</button>
-      </div>
-      <div className="seg" style={{ marginBottom: 0 }}>
-        <button className={withFixed ? "on" : ""} onClick={() => setWithFixed(true)}>고정지출 포함</button>
-        <button className={!withFixed ? "on" : ""} onClick={() => setWithFixed(false)}>변동지출만</button>
+      <MonthNav ym={ym} isNow={ym.year === now.getFullYear() && ym.month0 === now.getMonth()} onMove={move} onToday={() => setYm({ year: now.getFullYear(), month0: now.getMonth() })} />
+      <div className="seg" role="group" aria-label="지출 범위" style={{ marginBottom: 0 }}>
+        <button aria-pressed={withFixed} onClick={() => setWithFixed(true)}>고정지출 포함</button>
+        <button aria-pressed={!withFixed} onClick={() => setWithFixed(false)}>변동지출만</button>
       </div>
 
-      {!model ? <div className="spinner" /> : (
+      {!model ? <div className="card"><Skeleton rows={5} /></div> : (
         <>
           <div className="card">
             <h2>{ym.month0 + 1}월 카테고리별 지출 <small>통계 제외 항목 빼고</small></h2>
             {model.pie.length === 0 ? <div className="empty">이 달의 지출이 없어요</div> : (
               <>
-                <div style={{ position: "relative", height: 220 }}>
+                <div style={{ position: "relative", height: 220 }} role="img" aria-label={`${ym.month0 + 1}월 카테고리별 지출 원형 그래프. ${model.pie.map((d) => `${d.name} ${Math.round((d.value / model.curTotal) * 100)}%`).join(", ")}`}>
                   <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
                       <Pie data={model.pie} dataKey="value" nameKey="name" innerRadius={64} outerRadius={98} startAngle={90} endAngle={-270} stroke="var(--surface)" strokeWidth={2} isAnimationActive={false}>
@@ -122,22 +121,23 @@ export default function Charts() {
           </div>
 
           <div className="card">
-            <h2>최근 3개월 지출 추이 <button className="btn small" onClick={() => setShowTable(!showTable)}>{showTable ? "차트" : "표로 보기"}</button></h2>
+            <h2>최근 3개월 지출 추이 <button className="btn small" aria-pressed={showTable} onClick={() => setShowTable(!showTable)}>{showTable ? "차트로 보기" : "표로 보기"}</button></h2>
             {showTable ? (
               <table className="data">
+                <caption className="sr-only">최근 3개월 카테고리별 지출(원)</caption>
                 <thead>
-                  <tr><th>카테고리</th>{model.byMonth.map((m) => <th key={m.key as string}>{m.label}</th>)}</tr>
+                  <tr><th scope="col">카테고리</th>{model.byMonth.map((m) => <th scope="col" key={m.key as string}>{m.label}</th>)}</tr>
                 </thead>
                 <tbody>
                   {model.series.map((s) => (
-                    <tr key={s}><td>{s}</td>{model.byMonth.map((m) => <td key={m.key as string}>{num(m[s] as number)}</td>)}</tr>
+                    <tr key={s}><th scope="row">{s}</th>{model.byMonth.map((m) => <td key={m.key as string}>{num(m[s] as number)}</td>)}</tr>
                   ))}
-                  <tr><td><b>합계</b></td>{model.byMonth.map((m) => <td key={m.key as string}><b>{num(m.total as number)}</b></td>)}</tr>
+                  <tr><th scope="row"><b>합계</b></th>{model.byMonth.map((m) => <td key={m.key as string}><b>{num(m.total as number)}</b></td>)}</tr>
                 </tbody>
               </table>
             ) : (
               <>
-                <div style={{ height: 260 }}>
+                <div style={{ height: 260 }} role="img" aria-label={`최근 3개월 지출: ${model.byMonth.map((m) => `${m.label} ${won(m.total as number)}`).join(", ")}. 자세한 숫자는 표로 보기`}>
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={model.byMonth} margin={{ top: 18, right: 4, left: -8, bottom: 0 }} barCategoryGap="28%">
                       <CartesianGrid vertical={false} stroke="var(--border)" />
@@ -169,9 +169,13 @@ export default function Charts() {
                     const diff = cur - prev;
                     return (
                       <div className="stat" key={m.key as string}>
-                        <div className="faint">{m.label} 합계</div>
+                        <div className="faint">{m.label} 합계 <span aria-hidden="true">· 전월 대비</span></div>
                         <div className="v">{won(cur)}</div>
-                        <div className="faint">전월 대비 {diff >= 0 ? "▲" : "▼"} {num(Math.abs(diff))}</div>
+                        <div className={`delta ${diff > 0 ? "up" : diff < 0 ? "down" : ""}`}>
+                          <span className="sr-only">전월 대비 </span>
+                          {diff !== 0 && <Icon name={diff > 0 ? "up" : "down"} size={14} />}
+                          {diff === 0 ? "전월과 같음" : `${num(Math.abs(diff))}원 ${diff > 0 ? "증가" : "감소"}`}
+                        </div>
                       </div>
                     );
                   })}

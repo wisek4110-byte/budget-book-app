@@ -7,6 +7,7 @@ import History from "@/components/History";
 import Home from "@/components/Home";
 import SettingsView from "@/components/SettingsView";
 import { EditTxSheet, NewTxSheet } from "@/components/TxForm";
+import { useSwipeTabs } from "@/components/useSwipeTabs";
 import { AuthError, api, setKey } from "@/lib/client";
 import type { Meta, Tx } from "@/lib/types";
 
@@ -44,12 +45,26 @@ export default function Page() {
     const saved = localStorage.getItem("bb-tab") as Tab | null;
     if (saved && TABS.some((t) => t.id === saved)) setTab(saved);
   }, []);
+  const [dir, setDir] = useState<"from-right" | "from-left" | "">("");
   const go = (t: Tab) => {
+    const from = TABS.findIndex((x) => x.id === tab);
+    const to = TABS.findIndex((x) => x.id === t);
+    setDir(to > from ? "from-right" : to < from ? "from-left" : "");
     setTab(t);
     setSettingsOpen(false);
     localStorage.setItem("bb-tab", t);
     window.scrollTo({ top: 0 });
   };
+
+  const idx = TABS.findIndex((x) => x.id === tab);
+  const swipeRef = useSwipeTabs({
+    ready: !!meta && !!settings,
+    enabled: !settingsOpen && !creating && !editing,
+    canPrev: idx > 0,
+    canNext: idx < TABS.length - 1,
+    onPrev: () => go(TABS[idx - 1].id),
+    onNext: () => go(TABS[idx + 1].id),
+  });
 
   if (needLogin) return <Login onDone={() => loadMeta()} />;
   if (loadErr)
@@ -85,12 +100,14 @@ export default function Page() {
           <div style={{ padding: "0 16px 8px" }}><div className="banner">데모 모드 — NOTION_TOKEN이 없어 임의로 만든 예시 데이터를 보여줍니다.</div></div>
         )}
         {settingsOpen ? <SettingsView onClose={() => setSettingsOpen(false)} /> : (
-          <>
-            {tab === "home" && <Home />}
-            {tab === "history" && <History />}
-            {tab === "accounts" && <Accounts />}
-            {tab === "charts" && <Charts />}
-          </>
+          <div ref={swipeRef} className="swipe-area">
+            <div key={tab} className={`tab-pane ${dir}`}>
+              {tab === "home" && <Home />}
+              {tab === "history" && <History />}
+              {tab === "accounts" && <Accounts />}
+              {tab === "charts" && <Charts />}
+            </div>
+          </div>
         )}
         <nav className="tabbar">
           <div className="tabbar-inner">

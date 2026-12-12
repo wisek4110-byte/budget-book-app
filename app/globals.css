@@ -205,3 +205,11 @@ button { cursor: pointer; }
 table.data { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 table.data th, table.data td { padding: 6px 4px; border-bottom: 1px solid var(--border); text-align: right; }
 table.data th:first-child, table.data td:first-child { text-align: left; }
+
+/* 스와이프 탭 이동 */
+.swipe-area { touch-action: pan-y; min-height: calc(100dvh - 140px); }
+.tab-pane.from-right { animation: tab-in-right .24s ease-out; }
+.tab-pane.from-left { animation: tab-in-left .24s ease-out; }
+@keyframes tab-in-right { from { transform: translateX(28px); opacity: .35; } to { transform: none; opacity: 1; } }
+@keyframes tab-in-left { from { transform: translateX(-28px); opacity: .35; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .tab-pane.from-right, .tab-pane.from-left { animation: none; } }

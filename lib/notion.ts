@@ -1,5 +1,5 @@
 // 노션 API 데이터 계층 (서버 전용)
-import { ACC, CAT, DEFAULT_METHODS, SAV, TX, TYPE, env, isDemo } from "./config";
+import { ACC, CAT, DEFAULT_METHODS, METHOD_CANDIDATES, SAV, TX, TYPE, env, isDemo } from "./config";
 import * as mock from "./mock";
 import type { Account, Category, Meta, Ref, Settings, Tx, TxInput } from "./types";
 
@@ -63,6 +63,22 @@ const formula = (p: any): any => {
 };
 const multi = (p: any): string[] => (p?.multi_select || []).map((o: any) => o.name);
 
+// ───────── 거래방법 속성 이름 확인 (노션에서 이름을 바꿔도 동작하도록) ─────────
+let methodProp: string | null | undefined; // undefined = 아직 확인 전, null = 해당 속성 없음
+let methodOptions: string[] = [];
+
+function resolveMethod(txDb: any) {
+  const props: Record<string, any> = txDb?.properties || {};
+  const selects = Object.entries(props).filter(([, v]) => v?.type === "select").map(([k]) => k);
+  const name = [TX.method, ...METHOD_CANDIDATES].find((n) => selects.includes(n)) ?? (selects.length === 1 ? selects[0] : null);
+  methodProp = name;
+  methodOptions = name ? (props[name].select?.options || []).map((o: any) => o.name) : [];
+}
+
+async function ensureSchema() {
+  if (methodProp === undefined) resolveMethod(await notion(`/databases/${env.txDb}`));
+}
+
 function toTx(page: any): Tx {
   const p = page.properties;
   const signed = formula(p[TX.signed]);
@@ -76,7 +92,7 @@ function toTx(page: any): Tx {
     categoryIds: rel(p[TX.category]),
     accountIds: rel(p[TX.account]),
     savingsIds: rel(p[TX.savings]),
-    method: p[TX.method]?.select?.name ?? null,
+    method: methodProp ? p[methodProp]?.select?.name ?? null : null,
     fixed: !!p[TX.fixed]?.checkbox,
     excluded: !!p[TX.excluded]?.checkbox,
     memo: text(p[TX.memo]),
@@ -95,7 +111,7 @@ function txProps(i: Partial<TxInput>) {
   if (i.categoryIds) props[TX.category] = relation(i.categoryIds);
   if (i.accountIds) props[TX.account] = relation(i.accountIds);
   if (i.savingsIds && env.savingsDb) props[TX.savings] = relation(i.savingsIds);
-  if (i.method !== undefined) props[TX.method] = { select: i.method ? { name: i.method } : null };
+  if (i.method !== undefined && methodProp) props[methodProp] = { select: i.method ? { name: i.method } : null };
   if (i.fixed !== undefined) props[TX.fixed] = { checkbox: i.fixed };
   if (i.excluded !== undefined) props[TX.excluded] = { checkbox: i.excluded };
   if (i.memo !== undefined) props[TX.memo] = { rich_text: i.memo ? [{ text: { content: i.memo } }] : [] };
@@ -144,14 +160,14 @@ export async function getMeta(force = false): Promise<Meta> {
   const savings: Ref[] = savPages
     .filter((pg) => !pg.properties[SAV.matured]?.checkbox)
     .map((pg) => ({ id: normId(pg.id), name: title(pg.properties[SAV.title]) }));
-  const methodOpts = txDb?.properties?.[TX.method]?.select?.options?.map((o: any) => o.name);
+  resolveMethod(txDb);
 
   const data: Meta = {
     accounts,
     categories,
     types,
     savings,
-    methods: methodOpts?.length ? methodOpts : DEFAULT_METHODS,
+    methods: methodProp ? (methodOptions.length ? methodOptions : DEFAULT_METHODS) : [],
     demo: false,
     settingsInNotion: !!env.settingsPage,
   };
@@ -161,6 +177,7 @@ export async function getMeta(force = false): Promise<Meta> {
 
 export async function listTx(from?: string, to?: string): Promise<Tx[]> {
   if (isDemo()) return mock.listTx(from, to);
+  await ensureSchema();
   const and: any[] = [];
   if (from) and.push({ property: TX.date, date: { on_or_after: from } });
   if (to) and.push({ property: TX.date, date: { on_or_before: to } });
@@ -184,6 +201,7 @@ export async function allTx(): Promise<Tx[]> {
 
 export async function createTx(inputs: TxInput[]): Promise<Tx[]> {
   if (isDemo()) return mock.createTx(inputs);
+  await ensureSchema();
   const out: Tx[] = [];
   for (const i of inputs) {
     const page = await notion("/pages", "POST", { parent: { database_id: env.txDb }, properties: txProps(i) });
@@ -195,6 +213,7 @@ export async function createTx(inputs: TxInput[]): Promise<Tx[]> {
 
 export async function updateTx(id: string, input: Partial<TxInput>): Promise<Tx> {
   if (isDemo()) return mock.updateTx(id, input);
+  await ensureSchema();
   const page = await notion(`/pages/${id}`, "PATCH", { properties: txProps(input) });
   invalidate();
   return toTx(page);

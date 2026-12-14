@@ -189,9 +189,9 @@ export function NewTxSheet({ onClose, initialDate }: { onClose: () => void; init
         <span className="field-label" id={`${uid}-cat-l`}>카테고리</span>
         <Chips options={catOptions} value={cats} onChange={setCats} labelledBy={`${uid}-cat-l`} />
       </div>
-      {mode !== "이체" && (
+      {mode !== "이체" && meta.methods.length > 0 && (
         <div className="field">
-          <span className="field-label" id={`${uid}-m-l`}>결제방법</span>
+          <span className="field-label" id={`${uid}-m-l`}>거래방법</span>
           <Chips options={meta.methods.map((m) => ({ id: m, name: m }))} value={method ? [method] : []} onChange={(v) => setMethod(v[0] || null)} labelledBy={`${uid}-m-l`} />
         </div>
       )}
@@ -290,10 +290,12 @@ export function EditTxSheet({ tx, onClose }: { tx: Tx; onClose: () => void }) {
         <span className="field-label" id={`${uid}-cat-l`}>카테고리</span>
         <Chips options={meta.categories} value={f.categoryIds} onChange={(v) => set("categoryIds", v)} multi labelledBy={`${uid}-cat-l`} />
       </div>
-      <div className="field">
-        <span className="field-label" id={`${uid}-m-l`}>결제방법</span>
-        <Chips options={meta.methods.map((m) => ({ id: m, name: m }))} value={f.method ? [f.method] : []} onChange={(v) => set("method", v[0] || null)} labelledBy={`${uid}-m-l`} />
-      </div>
+      {meta.methods.length > 0 && (
+        <div className="field">
+          <span className="field-label" id={`${uid}-m-l`}>거래방법</span>
+          <Chips options={meta.methods.map((m) => ({ id: m, name: m }))} value={f.method ? [f.method] : []} onChange={(v) => set("method", v[0] || null)} labelledBy={`${uid}-m-l`} />
+        </div>
+      )}
       {meta.savings.length > 0 && (
         <div className="field">
           <span className="field-label" id={`${uid}-s-l`}>예적금관리</span>

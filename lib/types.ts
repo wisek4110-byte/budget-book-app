@@ -17,7 +17,7 @@ export type Meta = {
   categories: Category[];
   types: Ref[]; // 구분 (수입/지출/이체(입금)/이체(출금)/적금/예금)
   savings: Ref[]; // 예적금관리
-  methods: string[]; // 결제방법 옵션
+  methods: string[]; // 거래방법 옵션
   demo: boolean;
   settingsInNotion: boolean;
 };

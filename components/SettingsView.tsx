@@ -129,7 +129,7 @@ export default function SettingsView({ onDirty }: { onDirty: (dirty: boolean) =>
             </select>
           </div>
           <div className="field">
-            <label htmlFor={`${fid}-m`}>기본 결제방법</label>
+            <label htmlFor={`${fid}-m`}>기본 거래방법</label>
             <select id={`${fid}-m`} className="input" value={s.defaultMethod || ""} onChange={(e) => setS({ ...s, defaultMethod: e.target.value || undefined })}>
               <option value="">없음</option>
               {meta.methods.map((m) => <option key={m}>{m}</option>)}
@@ -323,7 +323,7 @@ function ActionEditor({ action, groups, onSave, onDelete, onClose }: { action: Q
               </select>
             </div>
             <div className="field">
-              <label htmlFor={`${id}-m${i}`}>결제방법</label>
+              <label htmlFor={`${id}-m${i}`}>거래방법</label>
               <select id={`${id}-m${i}`} className="input" value={e.method || ""} onChange={(ev) => setEntry(i, { method: ev.target.value || null })}>
                 <option value="">없음</option>
                 {meta.methods.map((m) => <option key={m}>{m}</option>)}

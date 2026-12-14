@@ -21,7 +21,7 @@ export const TX = {
   type: "구분",
   category: "카테고리",
   account: "거래계좌",
-  method: "결제방법",
+  method: "거래방법", // 없으면 아래 후보나 DB의 다른 선택(select) 속성을 자동으로 찾음
   fixed: "고정지출",
   excluded: "통계 제외",
   memo: "메모",
@@ -45,5 +45,7 @@ export const CAT = { title: "이름", type: "구분" } as const;
 export const TYPE = { title: "이름" } as const;
 // 예적금관리DB
 export const SAV = { title: "상품명", matured: "만기" } as const;
+
+export const METHOD_CANDIDATES = ["거래방법", "결제방법", "결제수단", "거래수단"];
 
 export const DEFAULT_METHODS = ["카드", "페이송금/결제", "계좌이체", "현금", "자동이체", "굿딜"];

@@ -191,7 +191,7 @@ export function NewTxSheet({ onClose, initialDate }: { onClose: () => void; init
       </div>
       {mode !== "이체" && meta.methods.length > 0 && (
         <div className="field">
-          <span className="field-label" id={`${uid}-m-l`}>거래방법</span>
+          <span className="field-label" id={`${uid}-m-l`}>거래방법 <span className="faint">(선택 · 다시 누르면 해제)</span></span>
           <Chips options={meta.methods.map((m) => ({ id: m, name: m }))} value={method ? [method] : []} onChange={(v) => setMethod(v[0] || null)} labelledBy={`${uid}-m-l`} />
         </div>
       )}
@@ -292,7 +292,7 @@ export function EditTxSheet({ tx, onClose }: { tx: Tx; onClose: () => void }) {
       </div>
       {meta.methods.length > 0 && (
         <div className="field">
-          <span className="field-label" id={`${uid}-m-l`}>거래방법</span>
+          <span className="field-label" id={`${uid}-m-l`}>거래방법 <span className="faint">(선택 · 다시 누르면 해제)</span></span>
           <Chips options={meta.methods.map((m) => ({ id: m, name: m }))} value={f.method ? [f.method] : []} onChange={(v) => set("method", v[0] || null)} labelledBy={`${uid}-m-l`} />
         </div>
       )}

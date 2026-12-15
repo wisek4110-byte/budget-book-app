@@ -1,5 +1,6 @@
 "use client";
 // 노션 임베드용 지출 위젯: /embed?key=EMBED_KEY[&theme=light|dark][&tab=month|trend][&fixed=0]
+// theme을 주소에 넣으면 그 값이 우선(노션 테마를 기기 설정과 다르게 쓰는 경우). 없으면 위젯에서 고른 값 → 기기 설정
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Icon from "@/components/Icon";
 import { MonthDeltas, SpendBars, SpendPie } from "@/components/SpendCharts";
@@ -25,22 +26,35 @@ export default function EmbedPage() {
   const panelRef = useRef<HTMLElement>(null);
   const [size, setSize] = useState({ w: 360, h: 480, top: 150 });
   const loadedAt = useRef(0);
+  const pinned = useRef(false); // 위젯에서 직접 고르면 기기 설정 변화는 무시
 
-  // 주소 옵션 읽기 + 배경 투명
+  // 주소 옵션 읽기. 테마는 layout의 스크립트가 그리기 전에 html[data-theme]에 정해 둔 값을 이어받는다
   useLayoutEffect(() => {
     const q = new URLSearchParams(location.search);
     setKey(q.get("key") || "");
-    const saved = localStorage.getItem(THEME_KEY) as Theme | null;
-    const fromUrl = q.get("theme");
-    setTheme(
-      saved === "light" || saved === "dark" ? saved
-        : fromUrl === "light" || fromUrl === "dark" ? fromUrl
-        : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"
-    );
+    const d = document.documentElement;
+    d.classList.add("embed-doc");
+    setTheme(d.dataset.theme === "dark" ? "dark" : "light");
     if (q.get("tab") === "trend") setTab("trend");
     if (q.get("fixed") === "0") setWithFixed(false);
-    document.documentElement.classList.add("embed-doc");
     setReady(true);
+  }, []);
+
+  // 테마 → html[data-theme] (색 + color-scheme을 함께 바꿔 노션 안에서 배경이 투명하게 유지되도록)
+  useLayoutEffect(() => {
+    if (ready) document.documentElement.dataset.theme = theme;
+  }, [ready, theme]);
+
+  // 주소나 저장값으로 고정하지 않았다면 기기의 밝은/어두운 모드 전환을 바로 따라감
+  useEffect(() => {
+    const q = new URLSearchParams(location.search).get("theme");
+    let saved: string | null = null;
+    try { saved = localStorage.getItem(THEME_KEY); } catch {}
+    if (q === "light" || q === "dark" || saved === "light" || saved === "dark") return;
+    const mq = matchMedia("(prefers-color-scheme: dark)");
+    const on = () => { if (!pinned.current) setTheme(mq.matches ? "dark" : "light"); };
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
   }, []);
 
   // 노션에서 위젯 크기를 바꾸면 차트도 맞춤
@@ -90,6 +104,7 @@ export default function EmbedPage() {
 
   const toggleTheme = () => {
     const next: Theme = theme === "dark" ? "light" : "dark";
+    pinned.current = true;
     setTheme(next);
     try { localStorage.setItem(THEME_KEY, next); } catch {}
   };
@@ -115,7 +130,7 @@ export default function EmbedPage() {
   };
 
   return (
-    <div ref={rootRef} className={`embed ${wide ? "wide" : ""} ${size.h < 520 ? "tight" : ""}`} data-theme={theme}>
+    <div ref={rootRef} className={`embed ${wide ? "wide" : ""} ${size.h < 520 ? "tight" : ""}`}>
       <header className="em-head">
         <div className="em-title">
           <span className="em-label">{month ? `${month.month0 + 1}월 지출` : "지출"}{data?.demo && <span className="em-demo">데모</span>}</span>

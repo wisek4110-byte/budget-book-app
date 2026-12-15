@@ -19,6 +19,23 @@ export async function api<T = any>(path: string, init: RequestInit = {}): Promis
   return data as T;
 }
 
+// 사진 1장 업로드 → 거래 페이지 본문에 추가
+export async function uploadPhoto(txId: string, blob: Blob, filename: string) {
+  const form = new FormData();
+  form.append("file", blob, filename);
+  const res = await fetch(`/api/transactions/${txId}/photos`, { method: "POST", headers: { "x-app-key": getKey() }, body: form });
+  if (res.status === 401) throw new AuthError("비밀번호가 필요합니다.");
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `사진 업로드 실패 (${res.status})`);
+  return data;
+}
+
+// 노션에 보일 사진 파일 이름: 내역(MMDD)_번호.jpg
+export function photoName(title: string, date: string, n: number) {
+  const clean = (title || "사진").replace(/[\\/:*?"<>|#%{}^~\[\]`]/g, "").replace(/\s+/g, " ").trim().slice(0, 40) || "사진";
+  return `${clean}(${date.slice(5, 7)}${date.slice(8, 10)})_${n}.jpg`;
+}
+
 // ───────── 날짜 ─────────
 export const ymd = (d: Date) => d.toLocaleDateString("sv-SE"); // YYYY-MM-DD (기기 시간대)
 export const today = () => ymd(new Date());

@@ -1,7 +1,7 @@
 // 데모(목업) 모드: NOTION_TOKEN이 없을 때 메모리에 가짜 데이터를 만들어 UI를 확인할 수 있게 합니다.
 // 실제 사용자 데이터가 아닌 임의 생성 데이터입니다.
 import { DEFAULT_METHODS } from "./config";
-import type { Account, Category, Meta, Ref, Tx, TxInput } from "./types";
+import type { Account, Category, Meta, Photo, Ref, Tx, TxInput } from "./types";
 
 const types: Ref[] = ["수입", "지출", "이체(입금)", "이체(출금)", "적금", "예금"].map((name, i) => ({ id: `t${i}`, name }));
 const T = Object.fromEntries(types.map((t) => [t.name, t.id]));
@@ -138,4 +138,20 @@ export function updateTx(id: string, input: Partial<TxInput>): Tx {
 
 export function deleteTx(id: string) {
   store = store.filter((t) => t.id !== id);
+}
+
+// 데모 모드 사진 (메모리에만 보관)
+const photos = new Map<string, Photo[]>();
+let photoSeq = 1;
+export async function addPhoto(pageId: string, file: Blob, filename: string): Promise<Photo> {
+  const b64 = Buffer.from(await file.arrayBuffer()).toString("base64");
+  const p = { id: `ph${photoSeq++}`, url: `data:${file.type || "image/jpeg"};base64,${b64}`, name: filename };
+  photos.set(pageId, [...(photos.get(pageId) || []), p]);
+  return p;
+}
+export function listPhotos(pageId: string): Photo[] {
+  return photos.get(pageId) || [];
+}
+export function deletePhoto(blockId: string) {
+  for (const [k, list] of photos) photos.set(k, list.filter((p) => p.id !== blockId));
 }

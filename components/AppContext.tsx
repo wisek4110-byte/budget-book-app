@@ -1,9 +1,11 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { api } from "@/lib/client";
+import { api, photoName, uploadPhoto } from "@/lib/client";
 import { DEFAULT_SETTINGS } from "@/lib/defaults";
 import type { Meta, Settings, Tx, TxInput } from "@/lib/types";
 
+// photos는 첫 번째 거래(이체면 출금 쪽) 페이지 본문에 붙음
+export type RecordOpts = { photos?: Blob[]; onProgress?: (msg: string) => void };
 export type ToastAction = { label: string; onClick: () => void };
 type Toast = { msg: string; err?: boolean; action?: ToastAction; id: number } | null;
 
@@ -12,7 +14,7 @@ type Ctx = {
   settings: Settings;
   saveSettings: (s: Settings) => Promise<void>;
   toast: (msg: string, err?: boolean, action?: ToastAction) => void;
-  record: (entries: TxInput[], label: string) => Promise<boolean>; // 기록 + 실행취소 토스트
+  record: (entries: TxInput[], label: string, opts?: RecordOpts) => Promise<boolean>; // 기록(+사진) + 실행취소 토스트
   version: number; // 데이터가 바뀌면 증가 → 각 탭이 다시 불러옴
   bump: () => void;
   editTx: (tx: Tx) => void;
@@ -81,12 +83,27 @@ export const haptic = (ms = 12) => {
 // 노션에 기록하고 '실행취소' 토스트를 띄움. 성공 여부 반환
 export function useRecorder(show: Ctx["toast"], bump: () => void) {
   return useCallback(
-    async (entries: TxInput[], label: string) => {
+    async (entries: TxInput[], label: string, opts: RecordOpts = {}) => {
       try {
         const created = await api<Tx[]>("/api/transactions", { method: "POST", body: JSON.stringify({ entries }) });
+        const photos = opts.photos || [];
+        let failed = 0;
+        let lastErr = "";
+        for (let i = 0; i < photos.length && created[0]; i++) {
+          opts.onProgress?.(`사진 올리는 중 ${i + 1}/${photos.length}`);
+          try {
+            await uploadPhoto(created[0].id, photos[i], photoName(entries[0].title, entries[0].date, i + 1));
+          } catch (e: any) {
+            failed++;
+            lastErr = e.message;
+          }
+        }
         haptic();
         bump();
-        show(`${label} 기록했어요`, false, {
+        const msg = failed
+          ? `${label} 기록했지만 사진 ${failed}장을 올리지 못했어요${lastErr ? ` (${lastErr})` : ""}`
+          : `${label} 기록했어요${photos.length ? ` · 사진 ${photos.length}장` : ""}`;
+        show(msg, failed > 0, {
           label: "실행취소",
           onClick: async () => {
             try {

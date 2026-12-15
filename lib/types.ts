@@ -100,3 +100,6 @@ export type Balance = {
   periodSpent: number;
   briefing: string;
 };
+
+// 거래 페이지 본문에 붙은 사진
+export type Photo = { id: string; url: string; name?: string };

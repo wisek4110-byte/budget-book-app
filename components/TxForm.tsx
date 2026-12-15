@@ -1,9 +1,10 @@
 "use client";
-import { useId, useMemo, useState } from "react";
-import { api, idByName, today } from "@/lib/client";
-import type { Meta, Tx, TxInput } from "@/lib/types";
+import { useEffect, useId, useMemo, useState } from "react";
+import { api, idByName, photoName, today, uploadPhoto } from "@/lib/client";
+import type { Meta, Photo, Tx, TxInput } from "@/lib/types";
 import { useApp } from "./AppContext";
 import Icon from "./Icon";
+import PhotoPicker, { type LocalPhoto } from "./PhotoPicker";
 import Sheet, { AmountInput, FieldError } from "./Sheet";
 
 type Mode = "지출" | "수입" | "이체";
@@ -63,6 +64,8 @@ export function NewTxSheet({ onClose, initialDate }: { onClose: () => void; init
   const [excluded, setExcluded] = useState(false);
   const [savings, setSavings] = useState("");
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState("");
+  const [photos, setPhotos] = useState<LocalPhoto[]>([]);
   const [errs, setErrs] = useState<Record<string, string>>({});
   const clearErr = (k: string) => errs[k] && setErrs((p) => ({ ...p, [k]: "" }));
 
@@ -116,8 +119,9 @@ export function NewTxSheet({ onClose, initialDate }: { onClose: () => void; init
       entries = [{ title: title.trim(), date, amount, typeIds: tid ? [tid] : [], categoryIds: cats, accountIds: [account], method, memo, fixed, excluded }];
     }
     setBusy(true);
-    const ok = await record(entries, mode === "이체" ? "이체" : title.trim());
+    const ok = await record(entries, mode === "이체" ? "이체" : title.trim(), { photos: photos.map((p) => p.blob), onProgress: setProgress });
     setBusy(false);
+    setProgress("");
     if (ok) {
       localStorage.setItem(LAST, JSON.stringify({ ...loadLast(), [mode]: { account, category: cats[0], method, to: toAccount } }));
       onClose();
@@ -205,9 +209,11 @@ export function NewTxSheet({ onClose, initialDate }: { onClose: () => void; init
         )}
         <label className="check"><input type="checkbox" checked={excluded} onChange={(e) => setExcluded(e.target.checked)} />통계 제외</label>
       </div>
+      <PhotoPicker photos={photos} onChange={setPhotos} />
+      {mode === "이체" && photos.length > 0 && <p className="faint" style={{ marginTop: -8 }}>이체는 출금 기록 페이지에 사진이 붙어요.</p>}
       <div className="form-actions">
         <button className="btn primary block lg" disabled={busy} onClick={submit}>
-          {busy ? <><span className="spinner-sm" />기록 중…</> : "노션에 기록"}
+          {busy ? <><span className="spinner-sm" />{progress || "기록 중…"}</> : photos.length ? `노션에 기록 · 사진 ${photos.length}장` : "노션에 기록"}
         </button>
       </div>
     </Sheet>
@@ -220,9 +226,28 @@ export function EditTxSheet({ tx, onClose }: { tx: Tx; onClose: () => void }) {
   const uid = useId();
   const [f, setF] = useState({ ...tx });
   const [busy, setBusy] = useState<"" | "save" | "delete">("");
+  const [progress, setProgress] = useState("");
   const [err, setErr] = useState("");
+  const [saved, setSaved] = useState<Photo[] | null>(null);
+  const [photos, setPhotos] = useState<LocalPhoto[]>([]);
   const set = <K extends keyof Tx>(k: K, v: Tx[K]) => setF((p) => ({ ...p, [k]: v }));
-  const dirty = JSON.stringify(f) !== JSON.stringify(tx);
+  const fieldsDirty = JSON.stringify(f) !== JSON.stringify(tx);
+  const dirty = fieldsDirty || photos.length > 0;
+
+  useEffect(() => {
+    api<Photo[]>(`/api/transactions/${tx.id}/photos`).then(setSaved).catch(() => setSaved([]));
+  }, [tx.id]);
+
+  async function removeSaved(p: Photo, n: number) {
+    if (!confirm(`사진 ${n}을(를) 노션 페이지에서 지울까요?`)) return;
+    try {
+      await api(`/api/transactions/${tx.id}/photos?block=${p.id}`, { method: "DELETE" });
+      setSaved((list) => (list || []).filter((x) => x.id !== p.id));
+      toast("사진을 지웠어요");
+    } catch (e: any) {
+      toast(e.message, true);
+    }
+  }
 
   async function save() {
     if (!f.title.trim()) return setErr("내역을 입력하세요");
@@ -233,14 +258,20 @@ export function EditTxSheet({ tx, onClose }: { tx: Tx; onClose: () => void }) {
         accountIds: f.accountIds, method: f.method, fixed: f.fixed, excluded: f.excluded, memo: f.memo,
         ...(meta.savings.length ? { savingsIds: f.savingsIds } : {}),
       };
-      await api(`/api/transactions/${tx.id}`, { method: "PATCH", body: JSON.stringify(body) });
-      toast("수정했어요");
+      if (fieldsDirty) await api(`/api/transactions/${tx.id}`, { method: "PATCH", body: JSON.stringify(body) });
+      const base = saved?.length || 0;
+      for (let i = 0; i < photos.length; i++) {
+        setProgress(`사진 올리는 중 ${i + 1}/${photos.length}`);
+        await uploadPhoto(tx.id, photos[i].blob, photoName(f.title.trim(), f.date, base + i + 1));
+      }
+      toast(photos.length ? `저장했어요 · 사진 ${photos.length}장 추가` : "수정했어요");
       bump();
       onClose();
     } catch (e: any) {
       toast(e.message, true);
     } finally {
       setBusy("");
+      setProgress("");
     }
   }
   async function remove() {
@@ -310,6 +341,26 @@ export function EditTxSheet({ tx, onClose }: { tx: Tx; onClose: () => void }) {
         <label className="check"><input type="checkbox" checked={f.fixed} onChange={(e) => set("fixed", e.target.checked)} />고정지출</label>
         <label className="check"><input type="checkbox" checked={f.excluded} onChange={(e) => set("excluded", e.target.checked)} />통계 제외</label>
       </div>
+      {saved === null ? (
+        <div className="faint" style={{ display: "flex", alignItems: "center", gap: 8 }}><span className="spinner-sm" />사진 확인 중…</div>
+      ) : saved.length > 0 && (
+        <div className="field">
+          <span className="field-label">노션에 붙은 사진 {saved.length}장</span>
+          <ul className="thumbs">
+            {saved.map((p, i) => (
+              <li key={p.id} className="thumb">
+                <a className="thumb-img" href={p.url} target="_blank" rel="noreferrer" aria-label={`사진 ${i + 1} 크게 보기`}>
+                  <img src={p.url} alt="" loading="lazy" />
+                </a>
+                <button type="button" className="thumb-x" onClick={() => removeSaved(p, i + 1)} aria-label={`사진 ${i + 1} 노션에서 지우기`}>
+                  <Icon name="trash" size={14} stroke={2.5} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <PhotoPicker photos={photos} onChange={setPhotos} existing={saved?.length || 0} />
       {tx.url && (
         <a href={tx.url} target="_blank" rel="noreferrer" className="btn small" style={{ textDecoration: "none", color: "var(--text-2)", marginTop: 4 }}>
           <Icon name="external" size={16} />노션에서 열기
@@ -320,7 +371,7 @@ export function EditTxSheet({ tx, onClose }: { tx: Tx; onClose: () => void }) {
           {busy === "delete" ? <span className="spinner-sm" /> : <Icon name="trash" size={20} />}
         </button>
         <button className="btn primary lg" style={{ flex: 1 }} disabled={!!busy || !dirty} onClick={save}>
-          {busy === "save" ? <><span className="spinner-sm" />저장 중…</> : dirty ? "저장" : "변경 없음"}
+          {busy === "save" ? <><span className="spinner-sm" />{progress || "저장 중…"}</> : dirty ? (photos.length ? `저장 · 사진 ${photos.length}장` : "저장") : "변경 없음"}
         </button>
       </div>
     </Sheet>

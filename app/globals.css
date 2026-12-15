@@ -361,3 +361,47 @@ table.data tbody th { font-weight: 500; }
 @media (prefers-color-scheme: dark) {
   .seg button[aria-pressed="true"] { background: #3a3a3e; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
 }
+
+/* ───────── 사진 첨부 ───────── */
+.photo-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.photo-actions .btn { flex: 1; min-width: 88px; }
+.thumbs { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 8px; }
+.thumb { position: relative; aspect-ratio: 1; }
+.thumb-img { display: block; width: 100%; height: 100%; padding: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--surface-2); }
+.thumb-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb-tag { position: absolute; left: 4px; bottom: 4px; font-size: 0.6875rem; font-weight: 700; color: #fff; background: var(--primary); border-radius: 6px; padding: 1px 5px; }
+/* 빼기 버튼: 보이는 원은 작지만 누르는 영역은 넉넉하게 */
+.thumb-x { position: absolute; top: -10px; right: -10px; width: 40px; height: 40px; padding: 0; border: 0; background: none; display: flex; align-items: center; justify-content: center; }
+.thumb-x svg { width: 26px; height: 26px; padding: 5px; border-radius: 50%; background: rgba(0, 0, 0, 0.72); color: #fff; box-shadow: 0 0 0 2px var(--surface); }
+.thumb.loading { display: flex; align-items: center; justify-content: center; border: 1px dashed var(--border); border-radius: 12px; color: var(--text-3); }
+
+/* ───────── 전체 화면 카메라·편집 레이어 ───────── */
+.layer { position: fixed; inset: 0; z-index: 70; background: #000; color: #fff; outline: none; touch-action: none; overscroll-behavior: contain; }
+.cam, .ce { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.cam video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.cam-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.cam-top { position: relative; z-index: 2; display: flex; align-items: center; gap: 8px; padding: calc(env(safe-area-inset-top) + 8px) 8px 8px; background: linear-gradient(rgba(0, 0, 0, 0.6), transparent); }
+.cam-hint { flex: 1; text-align: center; font-size: 0.875rem; font-weight: 600; line-height: 1.35; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); }
+.cam-btn { width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.14); color: #fff; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.cam-btn[aria-pressed="true"] { background: #ffd43b; color: #000; }
+.cam-bottom { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; justify-content: center; padding: 20px 0 calc(env(safe-area-inset-bottom) + 28px); background: linear-gradient(transparent, rgba(0, 0, 0, 0.55)); }
+.shutter { width: 76px; height: 76px; border-radius: 50%; border: 5px solid rgba(255, 255, 255, 0.9); background: rgba(255, 255, 255, 0.25); display: flex; align-items: center; justify-content: center; transition: background-color var(--dur) ease-out, transform var(--dur-fast) ease-out; }
+.shutter.ready { background: #fff; }
+.shutter:active { transform: scale(0.92); }
+.cam-error { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 32px; text-align: center; background: #111; }
+.cam-error p { margin: 0; line-height: 1.5; color: #ddd; }
+.ce { background: #111; }
+.ce-box { position: relative; flex: 1; min-height: 0; margin: 8px 16px; display: flex; align-items: center; justify-content: center; }
+.ce-stage { position: relative; touch-action: none; }
+.ce-stage img { width: 100%; height: 100%; display: block; user-select: none; -webkit-user-drag: none; }
+.ce-stage svg { position: absolute; inset: 0; pointer-events: none; }
+.ce-stage polygon { fill: rgba(77, 163, 255, 0.16); stroke: #4da3ff; stroke-width: 2.5; }
+.ce-handle { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; padding: 0; border: 0; background: none; touch-action: none; cursor: grab; }
+.ce-handle::after { content: ""; position: absolute; inset: 11px; border-radius: 50%; background: #fff; border: 3px solid #1d64c8; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); }
+.ce-handle:focus-visible::after { outline: 3px solid #ffd43b; outline-offset: 2px; }
+.ce-preview { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; background: #fff; }
+.ce-bottom { padding: 12px 16px calc(env(safe-area-inset-bottom) + 16px); }
+.ce-bottom .seg { background: #2a2a2e; }
+.ce-bottom .seg button { color: #bbb; }
+.ce-bottom .seg button[aria-pressed="true"] { background: #fff; color: #111; }
+.ce-bottom .btn:not(.primary) { background: #2a2a2e; color: #fff; border-color: #3a3a3e; }

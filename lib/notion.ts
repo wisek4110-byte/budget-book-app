@@ -1,7 +1,7 @@
 // 노션 API 데이터 계층 (서버 전용)
 import { ACC, CAT, DEFAULT_METHODS, METHOD_CANDIDATES, SAV, TX, TYPE, env, isDemo } from "./config";
 import * as mock from "./mock";
-import type { Account, Category, Meta, Ref, Settings, Tx, TxInput } from "./types";
+import type { Account, Category, Meta, Photo, Ref, Settings, Tx, TxInput } from "./types";
 
 const API = "https://api.notion.com/v1";
 const VERSION = "2022-06-28";
@@ -255,4 +255,54 @@ export async function saveSettings(s: Settings): Promise<void> {
   const block = await findSettingsBlock();
   if (block) await notion(`/blocks/${block.id}`, "PATCH", { code });
   else await notion(`/blocks/${env.settingsPage}/children`, "PATCH", { children: [{ object: "block", type: "code", code }] });
+}
+
+// ───────── 사진: 노션 파일 업로드 → 거래 페이지 본문에 이미지 블록으로 추가 ─────────
+export async function addPhoto(pageId: string, file: Blob, filename: string): Promise<Photo> {
+  if (isDemo()) return mock.addPhoto(pageId, file, filename);
+  const type = file.type || "image/jpeg";
+  const fu = await notion<{ id: string }>("/file_uploads", "POST", { filename, content_type: type });
+  const form = new FormData();
+  form.append("file", file, filename);
+  const res = await fetch(`${API}/file_uploads/${fu.id}/send`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${env.token}`, "Notion-Version": VERSION },
+    body: form,
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const t = await res.text();
+    let msg = t;
+    try {
+      msg = JSON.parse(t).message || t;
+    } catch {}
+    throw new Error(`Notion ${res.status}: ${msg}`);
+  }
+  const r = await notion<{ results: any[] }>(`/blocks/${pageId}/children`, "PATCH", {
+    children: [{ object: "block", type: "image", image: { type: "file_upload", file_upload: { id: fu.id } } }],
+  });
+  const block = r.results?.[r.results.length - 1];
+  return { id: normId(block?.id || fu.id), url: block?.image?.file?.url || "", name: filename };
+}
+
+export async function listPhotos(pageId: string): Promise<Photo[]> {
+  if (isDemo()) return mock.listPhotos(pageId);
+  const out: Photo[] = [];
+  let cursor: string | undefined;
+  do {
+    const r = await notion<any>(`/blocks/${pageId}/children?page_size=100${cursor ? `&start_cursor=${cursor}` : ""}`);
+    for (const b of r.results) {
+      if (b.type !== "image") continue;
+      const url = b.image?.file?.url || b.image?.external?.url || "";
+      const name = b.image?.name || undefined;
+      if (url) out.push({ id: normId(b.id), url, name });
+    }
+    cursor = r.has_more ? r.next_cursor : undefined;
+  } while (cursor);
+  return out;
+}
+
+export async function deletePhoto(blockId: string) {
+  if (isDemo()) return mock.deletePhoto(blockId);
+  await notion(`/blocks/${blockId}`, "DELETE");
 }

@@ -5,6 +5,7 @@ import { api, dateLabel, isSpend, kindOf, monthRange, num, today, won } from "@/
 import type { QuickAction, Tx } from "@/lib/types";
 import { useApp } from "./AppContext";
 import Icon from "./Icon";
+import PhotoPicker, { type LocalPhoto } from "./PhotoPicker";
 import Sheet, { AmountInput, FieldError, Skeleton } from "./Sheet";
 import TxRow from "./TxRow";
 
@@ -142,6 +143,8 @@ function QuickSheet({ action, onClose }: { action: QuickAction; onClose: () => v
   const [titles, setTitles] = useState(action.entries.map((e) => fillTemplate(e.title, today())));
   const [memo, setMemo] = useState("");
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState("");
+  const [photos, setPhotos] = useState<LocalPhoto[]>([]);
   const [errs, setErrs] = useState<Record<string, string>>({});
   const usesShared = action.entries.some((e) => e.amount == null);
 
@@ -154,8 +157,9 @@ function QuickSheet({ action, onClose }: { action: QuickAction; onClose: () => v
     setErrs(e);
     if (Object.keys(e).length) return;
     setBusy(true);
-    const ok = await record(inputs, fillTemplate(action.label, date));
+    const ok = await record(inputs, fillTemplate(action.label, date), { photos: photos.map((p) => p.blob), onProgress: setProgress });
     setBusy(false);
+    setProgress("");
     if (ok) onClose();
   }
 
@@ -203,10 +207,11 @@ function QuickSheet({ action, onClose }: { action: QuickAction; onClose: () => v
         <label htmlFor={`${uid}-memo`}>메모 <span className="faint">(선택)</span></label>
         <input id={`${uid}-memo`} className="input" value={memo} onChange={(e) => setMemo(e.target.value)} />
       </div>
+      <PhotoPicker photos={photos} onChange={setPhotos} />
       <FieldError id={`${uid}-cfg`} msg={errs.config} />
       <div className="form-actions">
         <button className="btn primary block lg" disabled={busy} onClick={submit}>
-          {busy ? <><span className="spinner-sm" />기록 중…</> : "노션에 기록"}
+          {busy ? <><span className="spinner-sm" />{progress || "기록 중…"}</> : photos.length ? `노션에 기록 · 사진 ${photos.length}장` : "노션에 기록"}
         </button>
       </div>
     </Sheet>

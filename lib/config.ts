@@ -9,6 +9,7 @@ export const env = {
   typeDb: process.env.NOTION_TYPE_DB_ID || "",
   savingsDb: process.env.NOTION_SAVINGS_DB_ID || "",
   settingsPage: process.env.NOTION_SETTINGS_PAGE_ID || "",
+  embedKey: process.env.EMBED_KEY || "", // 노션 임베드 위젯용 읽기 전용 키
 };
 
 export const isDemo = () => !env.token;

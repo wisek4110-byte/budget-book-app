@@ -10,6 +10,7 @@ import SettingsView from "@/components/SettingsView";
 import { useBackClose } from "@/components/Sheet";
 import { EditTxSheet, NewTxSheet } from "@/components/TxForm";
 import { useSwipeTabs } from "@/components/useSwipeTabs";
+import { orderAccounts } from "@/lib/accounts";
 import { AuthError, api, setKey } from "@/lib/client";
 import type { Meta, Tx } from "@/lib/types";
 
@@ -114,12 +115,21 @@ export default function Page() {
     return () => clearTimeout(t);
   }, [meta, settings, show]);
 
+  // 계좌는 '계좌·예산 → 편집'에서 정한 순서로 모든 화면(입력 폼 포함)에 보여줌
+  const orderedMeta = useMemo(
+    () => (meta && settings ? { ...meta, accounts: orderAccounts(meta.accounts, settings.accountOrder) } : null),
+    [meta, settings]
+  );
+  // 화면 전체 오류로 바꾸지 않고, 실패하면 부른 쪽에서 알림
+  const reloadMeta = useCallback(async () => {
+    setMeta(await api<Meta>("/api/meta?refresh=1"));
+  }, []);
   const ctx = useMemo(
     () =>
-      meta && settings
-        ? { meta, settings, saveSettings: save, toast: show, record, version, bump, editTx: setEditing, newTx: () => setCreating(true) }
+      orderedMeta && settings
+        ? { meta: orderedMeta, settings, saveSettings: save, toast: show, record, version, bump, editTx: setEditing, newTx: () => setCreating(true), reloadMeta }
         : null,
-    [meta, settings, save, show, record, version, bump]
+    [orderedMeta, settings, save, show, record, version, bump, reloadMeta]
   );
 
   async function refresh() {

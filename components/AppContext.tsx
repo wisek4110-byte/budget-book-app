@@ -19,6 +19,7 @@ type Ctx = {
   bump: () => void;
   editTx: (tx: Tx) => void;
   newTx: () => void;
+  reloadMeta: () => Promise<void>; // 노션에서 계좌 목록 등을 다시 읽음 (계좌 추가 후)
 };
 
 export const AppCtx = createContext<Ctx>(null as any);

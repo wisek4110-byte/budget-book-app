@@ -1,7 +1,7 @@
 // 데모(목업) 모드: NOTION_TOKEN이 없을 때 메모리에 가짜 데이터를 만들어 UI를 확인할 수 있게 합니다.
 // 실제 사용자 데이터가 아닌 임의 생성 데이터입니다.
 import { DEFAULT_METHODS } from "./config";
-import type { Account, Category, Meta, Photo, Ref, Tx, TxInput } from "./types";
+import type { Account, AccountInput, Category, Meta, Photo, Ref, SavingsProduct, Tx, TxInput } from "./types";
 
 const types: Ref[] = ["수입", "지출", "이체(입금)", "이체(출금)", "적금", "예금"].map((name, i) => ({ id: `t${i}`, name }));
 const T = Object.fromEntries(types.map((t) => [t.name, t.id]));
@@ -26,7 +26,17 @@ const accounts: Account[] = [
   { id: "a6", name: "현금", kinds: ["💵 현금"], description: "", budget: null, baseDay: null, briefing: "" },
 ];
 const A = Object.fromEntries(accounts.map((a) => [a.name, a.id]));
-const savings: Ref[] = [{ id: "s0", name: "자유적금" }];
+const savings: Ref[] = [{ id: "s0", name: "자유적금" }, { id: "s1", name: "목돈예금" }];
+const shift = (months: number, day = 25) => {
+  const d = new Date();
+  return new Date(d.getFullYear(), d.getMonth() + months, day).toLocaleDateString("sv-SE");
+};
+// 데모용 예적금 상품 (임의 값)
+const savingsInfo: SavingsProduct[] = [
+  { id: "s0", name: "자유적금", kind: "적금", bank: "예시은행", payment: 200000, rate: 0.035, start: shift(-3), end: shift(9), matured: false, months: 12, target: 2400000, maturityAmount: 2447000 },
+  { id: "s1", name: "목돈예금", kind: "예금", bank: "예시은행", payment: 1000000, rate: 0.03, start: shift(-2, 3), end: shift(10, 3), matured: false, months: 12, target: 1000000, maturityAmount: 1025380 },
+  { id: "s2", name: "지난 적금", kind: "적금", bank: "예시은행", payment: 100000, rate: 0.02, start: shift(-15, 10), end: shift(-3, 10), matured: true, months: 12, target: 1200000, maturityAmount: 1213000 },
+];
 
 // 노션 '계산용 금액' 수식과 같은 규칙
 function signedOf(t: Omit<Tx, "signed">): number {
@@ -72,6 +82,7 @@ function seedData() {
   if (store.length) return;
   const today = new Date();
   const start = new Date(today.getFullYear(), today.getMonth() - 3, 1);
+  add({ title: "목돈예금 가입", date: shift(-2, 3), amount: 1000000, typeIds: [T["예금"], T["이체(입금)"]], categoryIds: [C["저축/적금"]], accountIds: [A["적금통장"]], savingsIds: ["s1"] });
   const daily: [string, string, string, number, number, string][] = [
     ["(점심) 김치찌개", "식비/간식", "간편결제", 7000, 12000, "페이송금/결제"],
     ["아메리카노", "커피/음료", "간편결제", 1500, 5500, "카드"],
@@ -112,7 +123,19 @@ function seedData() {
 
 export function getMeta(): Meta {
   seedData();
-  return { accounts, categories, types, savings, methods: DEFAULT_METHODS, demo: true, settingsInNotion: false };
+  const accountKinds = [...new Set(accounts.flatMap((a) => a.kinds)), "🇰🇷 국가지원금"];
+  return { accounts, accountKinds, categories, types, savings, methods: DEFAULT_METHODS, demo: true, settingsInNotion: false };
+}
+
+export function savingsProducts(): SavingsProduct[] {
+  return savingsInfo;
+}
+
+let accSeq = 100;
+export function createAccount(i: AccountInput): Account {
+  const a: Account = { id: `a${accSeq++}`, name: i.name, kinds: i.kinds, description: i.description || "", budget: i.budget ?? null, baseDay: i.baseDay ?? null, briefing: "" };
+  accounts.push(a);
+  return a;
 }
 
 export function listTx(from?: string, to?: string): Tx[] {

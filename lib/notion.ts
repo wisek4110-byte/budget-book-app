@@ -1,7 +1,7 @@
 // 노션 API 데이터 계층 (서버 전용)
 import { ACC, CAT, DEFAULT_METHODS, METHOD_CANDIDATES, SAV, TX, TYPE, env, isDemo } from "./config";
 import * as mock from "./mock";
-import type { Account, Category, Meta, Photo, Ref, Settings, Tx, TxInput } from "./types";
+import type { Account, AccountInput, Category, Meta, Photo, Ref, SavingsProduct, Settings, Tx, TxInput } from "./types";
 
 const API = "https://api.notion.com/v1";
 const VERSION = "2022-06-28";
@@ -62,6 +62,18 @@ const formula = (p: any): any => {
   return f[f.type] ?? null;
 };
 const multi = (p: any): string[] => (p?.multi_select || []).map((o: any) => o.name);
+const select = (p: any): string => p?.select?.name || "";
+const date = (p: any): string | null => (p?.date?.start ? String(p.date.start).slice(0, 10) : null);
+const numOrFormula = (p: any): number | null => {
+  if (!p) return null;
+  if (p.type === "number") return num(p);
+  if (p.type === "formula") {
+    const v = formula(p);
+    return typeof v === "number" ? v : null;
+  }
+  if (p.type === "rollup") return typeof p.rollup?.number === "number" ? p.rollup.number : null;
+  return null;
+};
 
 // ───────── 거래방법 속성 이름 확인 (노션에서 이름을 바꿔도 동작하도록) ─────────
 let methodProp: string | null | undefined; // undefined = 아직 확인 전, null = 해당 속성 없음
@@ -120,6 +132,7 @@ function txProps(i: Partial<TxInput>) {
 
 // ───────── 캐시 ─────────
 let metaCache: { at: number; data: Meta } | null = null;
+let savingsDetail: SavingsProduct[] = []; // getMeta와 같이 갱신
 let txCache: { at: number; data: Tx[] } | null = null;
 const META_TTL = 5 * 60_000;
 const TX_TTL = 60_000;
@@ -132,12 +145,14 @@ export async function getMeta(force = false): Promise<Meta> {
   if (isDemo()) return mock.getMeta();
   if (!force && metaCache && Date.now() - metaCache.at < META_TTL) return metaCache.data;
 
-  const [accPages, catPages, typePages, savPages, txDb] = await Promise.all([
-    queryAll(env.accountDb),
+  const [accPages, catPages, typePages, savPages, txDb, accDb] = await Promise.all([
+    // 노션 API는 순서를 보장하지 않으므로 만든 순서로 정렬 (앱의 '계좌 순서'가 없을 때 기본값)
+    queryAll(env.accountDb, { sorts: [{ timestamp: "created_time", direction: "ascending" }] }),
     queryAll(env.categoryDb),
     queryAll(env.typeDb),
     env.savingsDb ? queryAll(env.savingsDb) : Promise.resolve([]),
     notion(`/databases/${env.txDb}`),
+    notion(`/databases/${env.accountDb}`).catch(() => null),
   ]);
 
   const accounts: Account[] = accPages.map((pg) => {
@@ -160,10 +175,29 @@ export async function getMeta(force = false): Promise<Meta> {
   const savings: Ref[] = savPages
     .filter((pg) => !pg.properties[SAV.matured]?.checkbox)
     .map((pg) => ({ id: normId(pg.id), name: title(pg.properties[SAV.title]) }));
+  savingsDetail = savPages.map((pg) => {
+    const p = pg.properties;
+    return {
+      id: normId(pg.id),
+      name: title(p[SAV.title]),
+      kind: select(p[SAV.kind]),
+      bank: select(p[SAV.bank]),
+      payment: numOrFormula(p[SAV.payment]),
+      rate: numOrFormula(p[SAV.rate]),
+      start: date(p[SAV.start]),
+      end: date(p[SAV.end]),
+      matured: !!p[SAV.matured]?.checkbox,
+      months: numOrFormula(p[SAV.months]),
+      target: numOrFormula(p[SAV.target]),
+      maturityAmount: numOrFormula(p[SAV.maturityAmount]),
+    };
+  });
   resolveMethod(txDb);
+  const kindOpts: string[] = (accDb?.properties?.[ACC.kinds]?.multi_select?.options || []).map((o: any) => o.name);
 
   const data: Meta = {
     accounts,
+    accountKinds: kindOpts.length ? kindOpts : [...new Set(accounts.flatMap((a) => a.kinds))],
     categories,
     types,
     savings,
@@ -223,6 +257,36 @@ export async function deleteTx(id: string): Promise<void> {
   if (isDemo()) return mock.deleteTx(id);
   await notion(`/pages/${id}`, "PATCH", { archived: true });
   invalidate();
+}
+
+// ───────── 예적금 상품 (모은 돈 계산용) ─────────
+export async function getSavingsProducts(): Promise<SavingsProduct[]> {
+  if (isDemo()) return mock.savingsProducts();
+  await getMeta();
+  return savingsDetail;
+}
+
+// ───────── 계좌 추가: 계좌관리DB에 새 페이지 ─────────
+export async function createAccount(i: AccountInput): Promise<Account> {
+  if (isDemo()) return mock.createAccount(i);
+  const props: Record<string, unknown> = {
+    [ACC.title]: { title: [{ text: { content: i.name } }] },
+  };
+  if (i.kinds.length) props[ACC.kinds] = { multi_select: i.kinds.map((name) => ({ name })) };
+  if (i.description) props[ACC.description] = { rich_text: [{ text: { content: i.description } }] };
+  if (i.budget != null) props[ACC.budget] = { number: i.budget };
+  if (i.baseDay != null) props[ACC.baseDay] = { number: i.baseDay };
+  const page = await notion("/pages", "POST", { parent: { database_id: env.accountDb }, properties: props });
+  metaCache = null; // 다음 /api/meta 때 새 계좌가 보이도록
+  return {
+    id: normId(page.id),
+    name: i.name,
+    kinds: i.kinds,
+    description: i.description || "",
+    budget: i.budget ?? null,
+    baseDay: i.baseDay ?? null,
+    briefing: "",
+  };
 }
 
 // ───────── 퀵버튼 설정: 노션 페이지의 코드 블록(JSON)에 저장 ─────────

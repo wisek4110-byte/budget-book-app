@@ -45,7 +45,19 @@ export const CAT = { title: "이름", type: "구분" } as const;
 // 자산관리(구분) DB
 export const TYPE = { title: "이름" } as const;
 // 예적금관리DB
-export const SAV = { title: "상품명", matured: "만기" } as const;
+export const SAV = {
+  title: "상품명",
+  matured: "만기",
+  kind: "상품 유형",
+  bank: "은행",
+  payment: "납입/원금",
+  rate: "연 이자율",
+  start: "가입일",
+  end: "만기일",
+  months: "개월수",
+  target: "예상 총 원금",
+  maturityAmount: "최종 만기 수령액",
+} as const;
 
 export const METHOD_CANDIDATES = ["거래방법", "결제방법", "결제수단", "거래수단"];
 

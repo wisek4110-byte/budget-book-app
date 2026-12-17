@@ -85,7 +85,7 @@ export default function SettingsView({ onDirty }: { onDirty: (dirty: boolean) =>
       try {
         const parsed = JSON.parse(txt) as Settings;
         if (!Array.isArray(parsed.actions)) throw new Error();
-        setS({ ...parsed, version: 1, groups: parsed.groups || [] });
+        setS({ ...parsed, version: 1, groups: parsed.groups || [], accountOrder: parsed.accountOrder ?? s.accountOrder });
         toast("불러왔어요. 저장을 눌러 적용하세요.");
       } catch {
         toast("올바른 설정 파일이 아닙니다", true);

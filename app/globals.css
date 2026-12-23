@@ -394,6 +394,30 @@ table.data tbody th { font-weight: 500; }
 .editor-actions { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; margin-top: 12px; }
 @media (prefers-reduced-motion: no-preference) { .ord-row:not(.dragging) { transition: box-shadow var(--dur) var(--ease-out); } }
 
+/* ───────── 입력: 고정지출 불러오기 ───────── */
+select.input.placeholder { color: var(--text-3); }
+select.input option { color: var(--text); }
+.fixed-open { margin: -4px 0 16px; gap: 8px; color: var(--accent); border-style: dashed; border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.fixed-open .count { font-size: 0.8125rem; font-weight: 700; padding: 0 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+.preset { display: flex; align-items: center; gap: 8px; margin: -4px 0 16px; padding: 6px 4px 6px 12px; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--text); }
+.preset > svg { color: var(--accent); flex: none; }
+.preset-text { flex: 1; min-width: 0; font-size: 0.875rem; line-height: 1.4; display: flex; flex-direction: column; }
+.preset-text b { overflow-wrap: anywhere; }
+.preset-sub { font-size: 0.8125rem; color: var(--text-2); }
+.preset-warn { display: block; color: var(--warn); font-weight: 700; font-size: 0.8125rem; }
+.fx-group { margin-bottom: 14px; }
+.fx-group h4 { margin: 0 2px 6px; font-size: 0.8125rem; color: var(--text-2); font-weight: 700; }
+.fx-group ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.fx-row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 56px; padding: 8px 12px; text-align: left; font: inherit; color: inherit; background: var(--surface-2); border: 1px solid transparent; border-radius: var(--radius-sm); transition: background-color var(--dur-fast) ease-out; }
+.fx-row:active { background: var(--surface-press); }
+@media (hover: hover) { .fx-row:hover { border-color: var(--border-strong); } }
+.fx-row.done .fx-label, .fx-row.done .fx-amt { color: var(--text-2); }
+.fx-main { display: flex; flex-direction: column; min-width: 0; }
+.fx-label { font-weight: 700; overflow-wrap: anywhere; }
+.fx-side { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; flex: none; }
+.fx-amt { font-weight: 700; font-variant-numeric: tabular-nums; }
+.fx-side .status { font-size: 0.6875rem; padding: 1px 7px; }
+
 /* ───────── 사진 첨부 ───────── */
 .photo-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .photo-actions .btn { flex: 1; min-width: 88px; }

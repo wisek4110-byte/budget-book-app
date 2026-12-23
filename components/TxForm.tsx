@@ -1,22 +1,16 @@
 "use client";
 import { useEffect, useId, useMemo, useState } from "react";
-import { api, idByName, photoName, today, uploadPhoto } from "@/lib/client";
-import type { Meta, Photo, Tx, TxInput } from "@/lib/types";
+import { fillTemplate } from "@/lib/actions";
+import { api, idByName, monthRange, num, photoName, today, uploadPhoto } from "@/lib/client";
+import type { Meta, Photo, QuickAction, Tx, TxInput } from "@/lib/types";
 import { useApp } from "./AppContext";
 import Icon from "./Icon";
 import PhotoPicker, { type LocalPhoto } from "./PhotoPicker";
 import Sheet, { AmountInput, FieldError } from "./Sheet";
 
 type Mode = "지출" | "수입" | "이체";
-const LAST = "bb-last";
-type Last = Partial<Record<Mode, { account?: string; category?: string; method?: string | null; to?: string }>>;
-const loadLast = (): Last => {
-  try {
-    return JSON.parse(localStorage.getItem(LAST) || "{}");
-  } catch {
-    return {};
-  }
-};
+// 불러온 고정지출 (기록할 때 고정지출·통계 제외 값을 그대로 씀)
+type Preset = { label: string; titleTpl: string; fixed: boolean; excluded: boolean; recorded: string | null };
 
 export function Chips({ options, value, onChange, multi, labelledBy }: { options: { id: string; name: string }[]; value: string[]; onChange: (v: string[]) => void; multi?: boolean; labelledBy?: string }) {
   return (
@@ -49,42 +43,78 @@ function categoriesFor(meta: Meta, typeName: string) {
 export function NewTxSheet({ onClose, initialDate }: { onClose: () => void; initialDate?: string }) {
   const { meta, settings, record } = useApp();
   const uid = useId();
-  const last = useMemo(loadLast, []);
+  // 계좌·카테고리·거래방법은 매번 비워서 시작 (지난 선택을 기억하지 않음)
   const [mode, setMode] = useState<Mode>("지출");
   const [amount, setAmount] = useState(0);
   const [title, setTitle] = useState("");
   const [date, setDate] = useState(initialDate || today());
-  const defaultAcc = idByName(meta.accounts, settings.defaultAccount || "") || meta.accounts[0]?.id || "";
-  const [account, setAccount] = useState(last["지출"]?.account || defaultAcc);
-  const [toAccount, setToAccount] = useState(last["이체"]?.to || "");
-  const [cats, setCats] = useState<string[]>(last["지출"]?.category ? [last["지출"].category] : []);
-  const [method, setMethod] = useState<string | null>(last["지출"]?.method ?? settings.defaultMethod ?? null);
+  const [account, setAccount] = useState("");
+  const [toAccount, setToAccount] = useState("");
+  const [cats, setCats] = useState<string[]>([]);
+  const [method, setMethod] = useState<string | null>(null);
   const [memo, setMemo] = useState("");
-  const [fixed, setFixed] = useState(false);
-  const [excluded, setExcluded] = useState(false);
+  const [preset, setPreset] = useState<Preset | null>(null);
+  const [picking, setPicking] = useState(false);
   const [savings, setSavings] = useState("");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
   const [photos, setPhotos] = useState<LocalPhoto[]>([]);
   const [errs, setErrs] = useState<Record<string, string>>({});
   const clearErr = (k: string) => errs[k] && setErrs((p) => ({ ...p, [k]: "" }));
+  const fixedActions = useMemo(() => fixedActionsOf(settings.actions), [settings.actions]);
 
+  useEffect(() => {
+    try { localStorage.removeItem("bb-last"); } catch {} // 예전 '지난 선택 기억' 값 정리
+  }, []);
+
+  const optionsFor = (m: Mode) => (m === "이체" ? meta.categories : categoriesFor(meta, m));
   const switchMode = (m: Mode) => {
     setMode(m);
     setErrs({});
-    const l = last[m] || {};
-    if (l.account) setAccount(l.account);
+    const opts = optionsFor(m);
+    setCats((c) => c.filter((id) => opts.some((o) => o.id === id)));
     if (m === "이체") {
-      const split = idByName(meta.categories, "통장쪼개기");
-      setCats(l.category ? [l.category] : split ? [split] : []);
       setMethod(null);
-    } else {
-      setCats(l.category ? [l.category] : []);
-      setMethod(l.method ?? (m === "지출" ? settings.defaultMethod ?? null : null));
+      setPreset(null);
     }
   };
 
-  const catOptions = mode === "이체" ? meta.categories : categoriesFor(meta, mode);
+  // 고정지출 불러오기 → 입력 칸 채우기
+  const applyFixed = (a: QuickAction, recorded: string | null) => {
+    const e = a.entries[0];
+    const m: Mode = e.types.includes("수입") ? "수입" : "지출";
+    const acc = idByName(meta.accounts, e.account) || "";
+    const amt = e.amount ?? a.amount ?? 0;
+    setMode(m);
+    setAmount(amt);
+    setTitle(fillTemplate(e.title, date));
+    setAccount(acc);
+    setCats(e.categories.map((n) => idByName(meta.categories, n)).filter((x): x is string => !!x));
+    setMethod(e.method || null);
+    setMemo(e.memo || "");
+    setPreset({ label: fillTemplate(a.label, date), titleTpl: e.title, fixed: !!e.fixed, excluded: !!e.excluded, recorded });
+    setErrs(acc ? {} : { account: `'${e.account}' 계좌를 찾을 수 없어요. 직접 골라 주세요` });
+    setPicking(false);
+    // 금액이 정해져 있지 않으면(공과금 등) 금액 칸으로, 다 채워졌으면 기록 버튼으로 (키보드가 뜨지 않게)
+    requestAnimationFrame(() => document.getElementById(`${uid}-${!acc ? "account" : amt ? "submit" : "amount"}`)?.focus());
+  };
+  const clearPreset = () => {
+    setPreset(null);
+    setAmount(0);
+    setTitle("");
+    setAccount("");
+    setCats([]);
+    setMethod(null);
+    setMemo("");
+    setErrs({});
+  };
+  const changeDate = (d: string) => {
+    // 불러온 내역의 {M}월 같은 글자는 날짜를 바꾸면 따라 바뀜
+    if (preset && d && title === fillTemplate(preset.titleTpl, date)) setTitle(fillTemplate(preset.titleTpl, d));
+    setDate(d);
+  };
+
+  const catOptions = optionsFor(mode);
   const toAcc = meta.accounts.find((a) => a.id === toAccount);
   const toIsSavings = !!toAcc && (toAcc.kinds.some((k) => k.includes("적금") || k.includes("예금")) || /적금|예금/.test(toAcc.name));
 
@@ -107,25 +137,22 @@ export function NewTxSheet({ onClose, initialDate }: { onClose: () => void; init
       const inn = t("이체(입금)");
       const sav = t("적금");
       entries = [
-        { title: `${name} (출금)`, date, amount, typeIds: out ? [out] : [], categoryIds: cats, accountIds: [account], memo, excluded },
+        { title: `${name} (출금)`, date, amount, typeIds: out ? [out] : [], categoryIds: cats, accountIds: [account], memo },
         {
           title: `${name} (입금)`, date, amount,
           typeIds: [...(toIsSavings && sav ? [sav] : []), ...(inn ? [inn] : [])],
-          categoryIds: cats, accountIds: [toAccount], savingsIds: savings ? [savings] : [], memo, excluded,
+          categoryIds: cats, accountIds: [toAccount], savingsIds: savings ? [savings] : [], memo,
         },
       ];
     } else {
       const tid = t(mode);
-      entries = [{ title: title.trim(), date, amount, typeIds: tid ? [tid] : [], categoryIds: cats, accountIds: [account], method, memo, fixed, excluded }];
+      entries = [{ title: title.trim(), date, amount, typeIds: tid ? [tid] : [], categoryIds: cats, accountIds: [account], method, memo, fixed: !!preset?.fixed, excluded: !!preset?.excluded }];
     }
     setBusy(true);
     const ok = await record(entries, mode === "이체" ? "이체" : title.trim(), { photos: photos.map((p) => p.blob), onProgress: setProgress });
     setBusy(false);
     setProgress("");
-    if (ok) {
-      localStorage.setItem(LAST, JSON.stringify({ ...loadLast(), [mode]: { account, category: cats[0], method, to: toAccount } }));
-      onClose();
-    }
+    if (ok) onClose();
   }
 
   return (
@@ -135,6 +162,23 @@ export function NewTxSheet({ onClose, initialDate }: { onClose: () => void; init
           <button key={m} data-kind={m} aria-pressed={mode === m} onClick={() => switchMode(m)}>{m}</button>
         ))}
       </div>
+      {preset ? (
+        <div className="preset" role="status">
+          <Icon name="repeat" size={18} />
+          <span className="preset-text">
+            <b>{preset.label}</b>
+            <span className="preset-sub">{preset.fixed ? "고정지출로 기록돼요" : "불러왔어요"}</span>
+            {preset.recorded && <span className="preset-warn">{preset.recorded.slice(5).replace("-", "/")}에 이미 기록했어요</span>}
+          </span>
+          <button className="icon-btn" aria-label="불러온 내용 지우기" onClick={clearPreset}><Icon name="x" size={18} /></button>
+        </div>
+      ) : (
+        fixedActions.length > 0 && (
+          <button className="btn block fixed-open" onClick={() => setPicking(true)} aria-haspopup="dialog">
+            <Icon name="repeat" size={18} />고정지출 불러오기<span className="count">{fixedActions.length}</span>
+          </button>
+        )
+      )}
       <div className="field">
         <label htmlFor={`${uid}-amount`}>금액</label>
         <AmountInput id={`${uid}-amount`} value={amount} onChange={(v) => { setAmount(v); clearErr("amount"); }} autoFocus invalid={!!errs.amount} describedBy={`${uid}-amount-err`} />
@@ -158,11 +202,12 @@ export function NewTxSheet({ onClose, initialDate }: { onClose: () => void; init
       <div className="row">
         <div className="field">
           <label htmlFor={`${uid}-date`}>날짜</label>
-          <input id={`${uid}-date`} className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          <input id={`${uid}-date`} className="input" type="date" value={date} onChange={(e) => changeDate(e.target.value)} />
         </div>
         <div className="field">
           <label htmlFor={`${uid}-account`}>{mode === "이체" ? "보내는 계좌" : "거래계좌"}</label>
-          <select id={`${uid}-account`} className="input" value={account} onChange={(e) => { setAccount(e.target.value); clearErr("account"); }} aria-invalid={!!errs.account || undefined}>
+          <select id={`${uid}-account`} className={`input ${account ? "" : "placeholder"}`} value={account} onChange={(e) => { setAccount(e.target.value); clearErr("account"); }} aria-invalid={!!errs.account || undefined} aria-describedby={`${uid}-account-err`}>
+            <option value="" disabled>계좌 선택</option>
             {meta.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
           <FieldError id={`${uid}-account-err`} msg={errs.account} />
@@ -172,8 +217,8 @@ export function NewTxSheet({ onClose, initialDate }: { onClose: () => void; init
         <div className="row">
           <div className="field">
             <label htmlFor={`${uid}-to`}>받는 계좌</label>
-            <select id={`${uid}-to`} className="input" value={toAccount} onChange={(e) => { setToAccount(e.target.value); clearErr("to"); }} aria-invalid={!!errs.to || undefined} aria-describedby={`${uid}-to-err`}>
-              <option value="">선택</option>
+            <select id={`${uid}-to`} className={`input ${toAccount ? "" : "placeholder"}`} value={toAccount} onChange={(e) => { setToAccount(e.target.value); clearErr("to"); }} aria-invalid={!!errs.to || undefined} aria-describedby={`${uid}-to-err`}>
+              <option value="" disabled>계좌 선택</option>
               {meta.accounts.filter((a) => a.id !== account).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
             <FieldError id={`${uid}-to-err`} msg={errs.to} />
@@ -203,19 +248,93 @@ export function NewTxSheet({ onClose, initialDate }: { onClose: () => void; init
         <label htmlFor={`${uid}-memo`}>메모 <span className="faint">(선택)</span></label>
         <input id={`${uid}-memo`} className="input" value={memo} onChange={(e) => setMemo(e.target.value)} />
       </div>
-      <div className="row" style={{ flexWrap: "wrap", gap: 16 }}>
-        {mode === "지출" && (
-          <label className="check"><input type="checkbox" checked={fixed} onChange={(e) => setFixed(e.target.checked)} />고정지출</label>
-        )}
-        <label className="check"><input type="checkbox" checked={excluded} onChange={(e) => setExcluded(e.target.checked)} />통계 제외</label>
-      </div>
       <PhotoPicker photos={photos} onChange={setPhotos} />
       {mode === "이체" && photos.length > 0 && <p className="faint" style={{ marginTop: -8 }}>이체는 출금 기록 페이지에 사진이 붙어요.</p>}
       <div className="form-actions">
-        <button className="btn primary block lg" disabled={busy} onClick={submit}>
+        <button id={`${uid}-submit`} className="btn primary block lg" disabled={busy} onClick={submit}>
           {busy ? <><span className="spinner-sm" />{progress || "기록 중…"}</> : photos.length ? `노션에 기록 · 사진 ${photos.length}장` : "노션에 기록"}
         </button>
       </div>
+      {picking && <FixedPicker actions={fixedActions} groups={settings.groups} date={date} onPick={applyFixed} onClose={() => setPicking(false)} />}
+    </Sheet>
+  );
+}
+
+// 고정지출 = 퀵버튼 중 '고정지출'로 기록되는 한 줄짜리 지출·수입 (자주 쓰는 지출·이체·적금은 제외)
+export function fixedActionsOf(actions: QuickAction[]) {
+  return actions.filter((a) => a.entries.length === 1 && a.entries[0].fixed && a.entries[0].types.some((t) => t === "지출" || t === "수입"));
+}
+
+function FixedPicker({ actions, groups, date, onPick, onClose }: { actions: QuickAction[]; groups: string[]; date: string; onPick: (a: QuickAction, recorded: string | null) => void; onClose: () => void }) {
+  const [monthTx, setMonthTx] = useState<Tx[] | null>(null);
+  const [onlyTodo, setOnlyTodo] = useState(false);
+  const [y, m] = date.split("-").map(Number);
+
+  useEffect(() => {
+    const { from, to } = monthRange(y, m - 1);
+    api<Tx[]>(`/api/transactions?from=${from}&to=${to}`).then(setMonthTx).catch(() => setMonthTx([]));
+  }, [y, m]);
+
+  // 이번 달에 같은 내역으로 이미 기록했는지 (날짜)
+  const recordedOn = (a: QuickAction): string | null => {
+    if (!monthTx) return null;
+    const t = fillTemplate(a.entries[0].title, date).trim();
+    const hit = monthTx.filter((x) => x.title.trim() === t).sort((p, q) => q.date.localeCompare(p.date))[0];
+    return hit ? hit.date : null;
+  };
+  const rows = actions.map((a) => ({ a, rec: recordedOn(a) }));
+  const done = rows.filter((r) => r.rec).length;
+  const order = [...groups, ...actions.map((a) => a.group).filter((g) => !groups.includes(g))];
+  const byGroup = [...new Set(order)]
+    .map((g) => ({ g, list: rows.filter((r) => r.a.group === g && (!onlyTodo || !r.rec)) }))
+    .filter((x) => x.list.length);
+
+  return (
+    <Sheet title="고정지출 불러오기" onClose={onClose} className="fx-sheet">
+      <p className="faint" style={{ margin: "-4px 0 12px" }}>고르면 입력 칸이 채워져요. 금액과 날짜를 확인하고 기록하세요.</p>
+      <div className="seg sm" role="group" aria-label="보기">
+        <button aria-pressed={!onlyTodo} onClick={() => setOnlyTodo(false)}>전체 {actions.length}</button>
+        <button aria-pressed={onlyTodo} onClick={() => setOnlyTodo(true)} disabled={!monthTx}>
+          {m}월에 아직 {monthTx ? actions.length - done : "…"}
+        </button>
+      </div>
+      {byGroup.map(({ g, list }) => (
+        <section key={g} className="fx-group" aria-label={g}>
+          <h4>{g}</h4>
+          <ul>
+            {list.map(({ a, rec }) => {
+              const e = a.entries[0];
+              const amt = e.amount ?? a.amount;
+              const label = fillTemplate(a.label, date);
+              return (
+                <li key={a.id}>
+                  <button
+                    className={`fx-row ${rec ? "done" : ""}`}
+                    onClick={() => onPick(a, rec)}
+                    aria-label={`${label}, ${amt ? `${num(amt)}원` : "금액 입력"}, ${rec ? `${m}월 기록함` : `${m}월 아직`}`}
+                  >
+                    <span className="fx-main">
+                      <span className="fx-label">{label}</span>
+                      <span className="faint">{e.account}{e.method ? ` · ${e.method}` : ""}</span>
+                    </span>
+                    <span className="fx-side">
+                      <span className="fx-amt">{amt ? `${num(amt)}원` : "금액 입력"}</span>
+                      {monthTx === null ? (
+                        <span className="faint">확인 중…</span>
+                      ) : rec ? (
+                        <span className="status ok"><Icon name="check" size={13} />{rec.slice(5).replace("-", "/")} 기록</span>
+                      ) : (
+                        <span className="status idle">{m}월 아직</span>
+                      )}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
+      {onlyTodo && byGroup.length === 0 && <div className="empty">{m}월 고정지출을 모두 기록했어요</div>}
     </Sheet>
   );
 }

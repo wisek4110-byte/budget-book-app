@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useId, useRef } from "react";
+import { createPortal } from "react-dom";
 import Icon from "./Icon";
 
 // 휴대폰 '뒤로' 버튼으로 시트·설정 화면이 닫히도록 history에 한 단계 쌓음
@@ -29,7 +30,10 @@ export function useBackClose(open: boolean, onClose: () => void | boolean) {
   }, [open]);
 }
 
-export default function Sheet({ title, onClose, children }: { title: React.ReactNode; onClose: () => void; children: React.ReactNode }) {
+// 시트 위에 시트가 열릴 수 있으므로(예: 입력 → 고정지출 불러오기) 맨 위 시트만 Esc·Tab을 처리
+const openSheets: string[] = [];
+
+export default function Sheet({ title, onClose, children, className }: { title: React.ReactNode; onClose: () => void; children: React.ReactNode; className?: string }) {
   const titleId = useId();
   const sheetRef = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
@@ -38,7 +42,9 @@ export default function Sheet({ title, onClose, children }: { title: React.React
 
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
+    openSheets.push(titleId);
     const onKey = (e: KeyboardEvent) => {
+      if (openSheets[openSheets.length - 1] !== titleId) return;
       if (e.key === "Escape") close.current();
       // 시트 안에서만 Tab 이동
       if (e.key === "Tab" && sheetRef.current) {
@@ -54,14 +60,16 @@ export default function Sheet({ title, onClose, children }: { title: React.React
     if (!sheetRef.current?.contains(document.activeElement)) sheetRef.current?.focus();
     return () => {
       window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "";
+      openSheets.splice(openSheets.indexOf(titleId), 1);
+      if (!openSheets.length) document.body.style.overflow = "";
       opener?.focus?.({ preventScroll: true });
     };
-  }, []);
+  }, [titleId]);
 
-  return (
+  // body로 옮겨 그려서, 시트 안에서 연 시트도 화면 전체를 덮도록
+  return createPortal(
     <div className="backdrop" onClick={onClose}>
-      <div className="sheet" ref={sheetRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId} onClick={(e) => e.stopPropagation()}>
+      <div className={`sheet ${className || ""}`} ref={sheetRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId} onClick={(e) => e.stopPropagation()}>
         <div className="sheet-grip" aria-hidden />
         <div className="sheet-head">
           <h3 id={titleId}>{title}</h3>
@@ -69,7 +77,8 @@ export default function Sheet({ title, onClose, children }: { title: React.React
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 

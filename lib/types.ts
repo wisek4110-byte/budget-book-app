@@ -84,8 +84,8 @@ export type Settings = {
   version: 1;
   groups: string[]; // 그룹 표시 순서
   actions: QuickAction[];
-  defaultAccount?: string;
-  defaultMethod?: string;
+  defaultAccount?: string; // (예전 설정, 지금은 쓰지 않음 — 입력 폼은 항상 빈 칸에서 시작)
+  defaultMethod?: string; // (예전 설정, 지금은 쓰지 않음)
   accountOrder?: string[]; // 계좌 표시 순서 (계좌 ID). 없는 계좌는 노션에 만든 순서대로 뒤에 붙음
 };
 

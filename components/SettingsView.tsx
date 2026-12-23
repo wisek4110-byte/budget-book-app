@@ -15,7 +15,6 @@ export default function SettingsView({ onDirty }: { onDirty: (dirty: boolean) =>
   const [editing, setEditing] = useState<QuickAction | null>(null);
   const [busy, setBusy] = useState(false);
   const dirty = JSON.stringify(s) !== JSON.stringify(settings);
-  const fid = useId();
   useEffect(() => {
     onDirty(dirty);
     return () => onDirty(false);
@@ -116,26 +115,6 @@ export default function SettingsView({ onDirty }: { onDirty: (dirty: boolean) =>
         {meta.settingsInNotion
           ? "퀵버튼 설정은 노션 설정 페이지에 저장되어 모든 기기에서 같이 쓰입니다."
           : "퀵버튼 설정은 이 기기 브라우저에 저장됩니다. 여러 기기에서 쓰려면 NOTION_SETTINGS_PAGE_ID를 설정하거나 JSON 내보내기/가져오기를 쓰세요."}
-      </div>
-
-      <div className="card">
-        <h2>기본값</h2>
-        <div className="row">
-          <div className="field">
-            <label htmlFor={`${fid}-acc`}>기본 거래계좌</label>
-            <select id={`${fid}-acc`} className="input" value={s.defaultAccount || ""} onChange={(e) => setS({ ...s, defaultAccount: e.target.value || undefined })}>
-              <option value="">(첫 번째 계좌)</option>
-              {meta.accounts.map((a) => <option key={a.id}>{a.name}</option>)}
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor={`${fid}-m`}>기본 거래방법</label>
-            <select id={`${fid}-m`} className="input" value={s.defaultMethod || ""} onChange={(e) => setS({ ...s, defaultMethod: e.target.value || undefined })}>
-              <option value="">없음</option>
-              {meta.methods.map((m) => <option key={m}>{m}</option>)}
-            </select>
-          </div>
-        </div>
       </div>
 
       <div className="card">
